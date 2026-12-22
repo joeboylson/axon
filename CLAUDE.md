@@ -1,0 +1,38 @@
+# Axon
+
+A small Rust program that keeps one `claude remote-control` session running for each project in `~/.axon`, and restarts any session that stops. The user reaches these sessions mainly through the Claude Code web interface. See `README.md` for the full picture.
+
+## Rules
+
+- **No outside apps.** Don't use tmux, screen, or anything else that has to be installed. Use only the Rust standard library plus small crates.
+- **Projects live in `~/.axon/<name>/`.** Only look there. Don't search the disk for workspace files.
+- **The folder name is the session name.**
+- **Every project has an `axon.code-workspace` file**, always with that name.
+- **Workspace files can contain comments**, so read them with the `json5` crate, not `serde_json`.
+- **Every path in a workspace file is a full path.**
+- **The `axon config` folder comes first.** Each workspace lists its own `~/.axon/<name>` folder first, labeled `"name": "axon config"`.
+- **The session starts in `~/.axon/<name>`**, not in a code folder. Every workspace folder outside `~/.axon` is a code folder, and there can be more than one.
+- **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
+- **`axon new` creates projects; nothing else should.** The skill just runs it.
+- **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start and keeps every other setting.
+- **Axon only touches trust in `~/.claude.json` from `axon new`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
+- **Axon is its own first project**, at `~/.axon/axon/`.
+
+## Plugin
+
+This repo is also a Claude Code plugin. Its skills live in `skills/<name>/SKILL.md`.
+
+- If you change the project layout, update `src/new.rs`, `templates/project-CLAUDE.md` and `README.md` to match.
+- Run `claude plugin validate .` after any plugin change.
+- Bump the version whenever a skill changes, so installed copies update. Keep `version` the same in `Cargo.toml` and `.claude-plugin/plugin.json`.
+
+## Checks
+
+Run `cargo fmt`, `cargo clippy --all-targets` and `cargo test` after code changes.
+
+- **Edit Claude Code's JSON files only through `json_file::edit`.** It keeps key order and other settings, and never leaves a half-written file.
+- **Put new outside paths in `paths.rs`**, not inline.
+
+## Working style
+
+The user builds this step by step. Do one step at a time and check in before starting the next.

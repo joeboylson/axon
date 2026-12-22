@@ -1,0 +1,11 @@
+{
+  "name": "axon",
+  "owner": { "name": "user" },
+  "plugins": [
+    {
+      "name": "axon",
+      "source": "./",
+      "description": "Skills for managing Axon projects in ~/.axon"
+    }
+  ]
+}

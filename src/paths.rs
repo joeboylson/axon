@@ -1,0 +1,43 @@
+use std::path::PathBuf;
+
+/// Every file and folder outside this repo that Axon reads or writes.
+pub struct Paths {
+    pub home: PathBuf,
+    /// `~/.axon`, which holds one folder per project.
+    pub axon_dir: PathBuf,
+}
+
+impl Paths {
+    pub fn new(home: PathBuf) -> Self {
+        let axon_dir = home.join(".axon");
+        Paths { home, axon_dir }
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+        Ok(Self::new(home.into()))
+    }
+
+    /// Claude Code's own state file. It records which folders are trusted.
+    pub fn claude_json(&self) -> PathBuf {
+        self.home.join(".claude.json")
+    }
+
+    /// The systemd service that runs Axon in the background.
+    pub fn service_file(&self) -> PathBuf {
+        self.home
+            .join(".config/systemd/user")
+            .join(crate::service::NAME)
+    }
+
+    /// Only one Axon may keep sessions running at a time. It holds a lock on
+    /// this file while it runs.
+    pub fn lock_file(&self) -> PathBuf {
+        self.axon_dir.join(".lock")
+    }
+
+    /// The user's Claude Code settings, which apply to every session.
+    pub fn user_settings(&self) -> PathBuf {
+        self.home.join(".claude").join("settings.json")
+    }
+}
