@@ -5,12 +5,10 @@ use crate::project::Project;
 use serde_json::Value;
 use std::path::Path;
 
-/// The rules `axon install` adds, as (list in `permissions`, rule). Sessions can
-/// edit ~/.axon without asking, except the files that decide what a session
-/// can do. Commands that change those, or delete a project, need the
-/// user's OK.
-pub const AXON_RULES: [(&str, &str); 12] = [
-    ("allow", "Edit(~/.axon/**)"),
+/// The rules `axon install` adds, as (list in `permissions`, rule). Claude
+/// can't edit the files that decide what a session can do or that Axon keeps
+/// for it. Commands that change those, or delete a project, need the user's OK.
+pub const AXON_RULES: [(&str, &str); 11] = [
     ("allow", "Bash(axon journal *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
     ("deny", "Edit(~/.axon/*/axon.settings.json)"),
@@ -23,6 +21,10 @@ pub const AXON_RULES: [(&str, &str); 12] = [
     ("ask", "Bash(axon remove *)"),
     ("ask", "Bash(axon manager *)"),
 ];
+
+/// Rules that earlier versions added and `axon install` takes out. This one let
+/// a session change the `CLAUDE.md` of every other project without asking.
+const OLD_RULES: [(&str, &str); 1] = [("allow", "Edit(~/.axon/**)")];
 
 /// Sets `permissions.additionalDirectories` in the project's
 /// `.claude/settings.json` to its code folders, so the session can work in
@@ -43,11 +45,16 @@ pub fn sync(project: &Project) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds `AXON_RULES` to the user's settings file. Returns whether the file
+/// Adds `AXON_RULES` to the user's settings file, and removes `OLD_RULES`. Returns whether the file
 /// changed.
 pub fn add_axon_rules(user_settings: &Path) -> Result<bool, String> {
     json_file::edit(user_settings, |root| {
         let permissions = json_file::object(root, "permissions", user_settings)?;
+        for (list, old) in OLD_RULES {
+            if let Some(rules) = permissions.get_mut(list).and_then(Value::as_array_mut) {
+                rules.retain(|rule| rule != old);
+            }
+        }
         for (list, rule) in AXON_RULES {
             let rules = permissions
                 .entry(list)
@@ -71,16 +78,16 @@ pub fn add_axon_rules(user_settings: &Path) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
     use std::fs;
 
     #[test]
     fn add_axon_rules_adds_each_rule_once_and_keeps_other_settings() {
-        let dir = std::env::temp_dir().join(format!("axon-settings-test-{}", std::process::id()));
+        let dir = TestDir::new("settings");
         let path = dir.join("settings.json");
-        fs::create_dir_all(&dir).unwrap();
         fs::write(
             &path,
-            r#"{"zebra": 1, "permissions": {"defaultMode": "auto"}, "apple": 2}"#,
+            r#"{"zebra": 1, "permissions": {"defaultMode": "auto", "allow": ["Edit(~/.axon/**)", "Bash(ls)"]}, "apple": 2}"#,
         )
         .unwrap();
 
@@ -91,7 +98,7 @@ mod tests {
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             value["permissions"]["allow"],
-            serde_json::json!(["Edit(~/.axon/**)", "Bash(axon journal *)"])
+            serde_json::json!(["Bash(ls)", "Bash(axon journal *)"])
         );
         assert_eq!(
             value["permissions"]["deny"],
@@ -118,7 +125,5 @@ mod tests {
             text.find("zebra").unwrap() < text.find("apple").unwrap(),
             "key order changed"
         );
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

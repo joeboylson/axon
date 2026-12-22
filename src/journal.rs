@@ -89,11 +89,15 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
     if let Some(name) = only {
         find_dir(paths, name)?;
     }
-    let mut asked = false;
-    for project in projects(paths)? {
-        if only.is_some_and(|name| name != project.name) {
-            continue;
+    let mut projects = projects(paths)?;
+    if let Some(name) = only {
+        projects.retain(|project| project.name == name);
+        if projects.is_empty() {
+            return Err(format!("can't ask {name} until its problem above is fixed"));
         }
+    }
+    let mut asked = false;
+    for project in projects {
         if supervisor::is_running(paths, &project.dir) {
             hook::ask(&project.dir)?;
             println!("✔ asked {}", project.name);
@@ -109,7 +113,14 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
 }
 
 fn projects(paths: &Paths) -> Result<Vec<project::Project>, String> {
-    let mut projects = project::load_all(paths)?.projects;
+    let project::Found {
+        mut projects,
+        problems,
+        ..
+    } = project::load_all(paths)?;
+    for problem in problems {
+        eprintln!("{problem}");
+    }
     projects.retain(|project| project.name != MANAGER);
     Ok(projects)
 }
@@ -117,11 +128,11 @@ fn projects(paths: &Paths) -> Result<Vec<project::Project>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn keeps_short_single_lines_and_refuses_the_rest() {
-        let dir = std::env::temp_dir().join(format!("axon-journal-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("journal");
 
         assert_eq!(last_lines(&dir, 5).unwrap(), "");
         // 80 characters, though more than 80 bytes.
@@ -136,7 +147,5 @@ mod tests {
         assert_eq!(last.lines().count(), 2);
         assert!(last.ends_with("  third"));
         assert_eq!(last_lines(&dir, 9).unwrap().lines().count(), 3);
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

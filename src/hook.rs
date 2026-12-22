@@ -246,11 +246,11 @@ fn touch(file: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn claude_is_sent_back_only_when_a_line_is_due() {
-        let dir = std::env::temp_dir().join(format!("axon-hook-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("hook");
         let session = SessionState::new(&dir, "abc-123").unwrap();
         let make_old = || {
             let file = File::options().append(true).open(&session.noted).unwrap();
@@ -298,12 +298,11 @@ mod tests {
         for bad in ["", "../x", "a/b"] {
             assert!(SessionState::new(&dir, bad).is_err());
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn each_session_gets_a_request_once() {
-        let dir = std::env::temp_dir().join(format!("axon-request-test-{}", std::process::id()));
+        let dir = TestDir::new("request");
         let request = state_dir(&dir).join(REQUEST_FILE);
         let request_at = |seconds: u64| {
             ask(&dir).unwrap();
@@ -332,12 +331,11 @@ mod tests {
 
         let other = become_waiter(&two).unwrap().unwrap();
         assert!(is_new_request(&other, &request).unwrap());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn clean_up_keeps_new_and_running_sessions() {
-        let dir = std::env::temp_dir().join(format!("axon-clean-test-{}", std::process::id()));
+        let dir = TestDir::new("clean");
         let make = |id: &str, hours: u64| {
             let path = SessionState::new(&dir, id).unwrap().waiter;
             let file = File::create(&path).unwrap();
@@ -356,6 +354,5 @@ mod tests {
         assert!(!ended.exists());
         assert!(recent.exists());
         assert!(running.exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

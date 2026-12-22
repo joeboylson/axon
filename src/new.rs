@@ -105,11 +105,12 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::project;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn a_new_project_can_be_read_back() {
-        let root = std::env::temp_dir().join(format!("axon-new-test-{}", std::process::id()));
-        let paths = Paths::new(root.clone());
+        let root = TestDir::new("new");
+        let paths = Paths::new(root.to_path_buf());
         let code = root.join("code");
         fs::create_dir_all(&code).unwrap();
         let folders = [code.to_str().unwrap()];
@@ -133,7 +134,5 @@ mod tests {
 
         assert!(create(&paths, "site", &folders).is_err());
         assert!(create(&paths, "-x", &folders).is_err());
-
-        fs::remove_dir_all(&root).unwrap();
     }
 }

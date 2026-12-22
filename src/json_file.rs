@@ -2,6 +2,8 @@
 
 use serde_json::{Map, Value};
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Reads a JSON file, or an empty object if the file is missing.
@@ -60,7 +62,14 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     fs::create_dir_all(&parent)?;
     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = parent.join(format!(".{file_name}.axon-{}", std::process::id()));
-    fs::write(&temp, text)?;
+    // Private from the start, since the original may be.
+    fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temp)?
+        .write_all(text.as_bytes())?;
     if let Ok(meta) = fs::metadata(path) {
         fs::set_permissions(&temp, meta.permissions())?;
     }
@@ -70,11 +79,11 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn edit_keeps_a_linked_file_linked() {
-        let dir = std::env::temp_dir().join(format!("axon-json-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("json");
         let real = dir.join("real.json");
         let link = dir.join("link.json");
         fs::write(&real, "{}").unwrap();
@@ -88,7 +97,5 @@ mod tests {
 
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(read(&real).unwrap(), serde_json::json!({"a": true}));
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

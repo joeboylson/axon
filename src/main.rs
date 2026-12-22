@@ -14,6 +14,8 @@ mod service;
 mod settings;
 mod supervisor;
 mod switch;
+#[cfg(test)]
+mod test_dir;
 mod trust;
 mod update;
 

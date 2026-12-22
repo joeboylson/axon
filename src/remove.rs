@@ -45,11 +45,12 @@ fn remove(paths: &Paths, name: &str, confirm: impl FnOnce(&str) -> bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn removes_only_the_named_project_and_only_after_a_yes() {
-        let home = std::env::temp_dir().join(format!("axon-remove-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("remove");
+        let paths = Paths::new(home.to_path_buf());
         let (one, two) = (paths.axon_dir.join("one"), paths.axon_dir.join("two"));
         let (code, elsewhere) = (home.join("code/file"), home.join("elsewhere/file"));
         for file in [&one.join("file"), &two.join("file"), &code, &elsewhere] {
@@ -72,7 +73,5 @@ mod tests {
         for file in [&two.join("file"), &code, &elsewhere] {
             assert!(file.exists(), "deleted {}", file.display());
         }
-
-        fs::remove_dir_all(&home).unwrap();
     }
 }

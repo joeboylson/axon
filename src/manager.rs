@@ -85,11 +85,12 @@ fn set_enabled(paths: &Paths, enabled: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::project::{self, find_dir};
+    use crate::test_dir::TestDir;
 
     #[test]
     fn manager_follows_its_setting_and_is_not_a_project() {
-        let home = std::env::temp_dir().join(format!("axon-manager-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("manager");
+        let paths = Paths::new(home.to_path_buf());
         fs::create_dir_all(&paths.axon_dir).unwrap();
         let count = || project::load_all(&paths).unwrap().projects.len();
 
@@ -112,7 +113,5 @@ mod tests {
         fs::write(paths.manager_dir().join(WORKSPACE_FILE), "{}").unwrap();
         assert!(write_folder(&paths).is_err());
         assert!(find_dir(&paths, "manager").is_ok());
-
-        fs::remove_dir_all(&home).unwrap();
     }
 }

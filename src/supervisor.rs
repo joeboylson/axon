@@ -256,8 +256,11 @@ impl Session {
         // A plain start brings back every session this project had. Don't use
         // `--continue`: it brings back only the first, even if it was archived.
         let mut command = Command::new("claude");
-        // The manager has no journal, so its hooks have nothing to do.
-        if self.project.name != project::MANAGER {
+        // The manager has no journal, so its hooks have nothing to do. Clear
+        // the name in case Axon itself was started from a project's session.
+        if self.project.name == project::MANAGER {
+            command.env_remove(project::PROJECT_VARIABLE);
+        } else {
             command.env(project::PROJECT_VARIABLE, &self.project.name);
         }
         let child = command
@@ -315,6 +318,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     fn names(supervisor: &Supervisor) -> Vec<&str> {
         supervisor
@@ -326,9 +330,8 @@ mod tests {
 
     #[test]
     fn update_follows_the_folders_in_axon_dir() {
-        let root =
-            std::env::temp_dir().join(format!("axon-supervisor-test-{}", std::process::id()));
-        let paths = Paths::new(root.clone());
+        let root = TestDir::new("supervisor");
+        let paths = Paths::new(root.to_path_buf());
         let axon_dir = &paths.axon_dir;
         fs::create_dir_all(root.join("code")).unwrap();
         let add = |name: &str| {
@@ -384,14 +387,12 @@ mod tests {
         fs::remove_file(&off).unwrap();
         supervisor.update(project::load_all(&paths));
         assert_eq!(names(&supervisor), ["two"]);
-
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn is_running_finds_a_session_by_its_folder() {
-        let home = std::env::temp_dir().join(format!("axon-running-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("running");
+        let paths = Paths::new(home.to_path_buf());
         let (one, two) = (home.join("one"), home.join("two"));
         fs::create_dir_all(&one).unwrap();
         fs::create_dir_all(&two).unwrap();
@@ -414,7 +415,6 @@ mod tests {
             child.wait().unwrap();
         }
         assert!(!is_running(&paths, &one));
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

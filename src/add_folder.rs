@@ -63,11 +63,12 @@ fn add(paths: &Paths, name: &str, folders: &[&str]) -> Result<Vec<String>, Strin
 mod tests {
     use super::*;
     use crate::project;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn adds_each_folder_once_and_refuses_risky_ones() {
-        let home = std::env::temp_dir().join(format!("axon-add-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("add");
+        let paths = Paths::new(home.to_path_buf());
         let dir = paths.axon_dir.join("site");
         for folder in ["one", "two"] {
             fs::create_dir_all(home.join(folder)).unwrap();
@@ -105,7 +106,5 @@ mod tests {
         fs::write(&file, commented).unwrap();
         assert!(add(&paths, "site", &[two]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), commented);
-
-        fs::remove_dir_all(&home).unwrap();
     }
 }

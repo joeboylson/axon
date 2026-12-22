@@ -53,13 +53,13 @@ fn key(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
     use std::fs;
 
     #[test]
     fn mark_trusts_only_the_one_folder() {
-        let dir = std::env::temp_dir().join(format!("axon-trust-test-{}", std::process::id()));
+        let dir = TestDir::new("trust");
         let claude_json = dir.join(".claude.json");
-        fs::create_dir_all(&dir).unwrap();
         let other =
             r#"{"zebra": 1, "projects": {"/other": {"hasTrustDialogAccepted": false, "x": 1}}}"#;
         fs::write(&claude_json, other).unwrap();
@@ -76,7 +76,5 @@ mod tests {
             serde_json::json!({"hasTrustDialogAccepted": false, "x": 1})
         );
         assert_eq!(value["zebra"], 1);
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

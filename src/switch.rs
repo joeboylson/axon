@@ -35,12 +35,13 @@ fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::project;
+    use crate::test_dir::TestDir;
     use std::fs;
 
     #[test]
     fn off_and_on_change_only_the_named_project() {
-        let home = std::env::temp_dir().join(format!("axon-switch-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("switch");
+        let paths = Paths::new(home.to_path_buf());
         fs::create_dir_all(home.join("code")).unwrap();
         for name in ["one", "two"] {
             let dir = paths.axon_dir.join(name);
@@ -70,7 +71,5 @@ mod tests {
             assert_eq!(fs::read_to_string(&file).unwrap(), broken);
             assert_eq!(project::load_all(&paths).unwrap().problems.len(), 1);
         }
-
-        fs::remove_dir_all(&home).unwrap();
     }
 }

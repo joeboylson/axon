@@ -260,11 +260,12 @@ fn load(paths: &Paths, dir: &Path, problems: &mut Vec<String>) -> Result<Project
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TestDir;
 
     #[test]
     fn find_dir_stays_inside_axon_dir() {
-        let home = std::env::temp_dir().join(format!("axon-find-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("find");
+        let paths = Paths::new(home.to_path_buf());
         fs::create_dir_all(paths.axon_dir.join("site")).unwrap();
         fs::create_dir_all(home.join("code")).unwrap();
 
@@ -274,14 +275,12 @@ mod tests {
             assert!(find_dir(&paths, name).is_err(), "allowed {name:?}");
         }
         assert!(find_dir(&paths, code.to_str().unwrap()).is_err());
-
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
     fn load_leaves_out_the_home_folder_and_old_config_folders() {
-        let home = std::env::temp_dir().join(format!("axon-project-test-{}", std::process::id()));
-        let paths = Paths::new(home.clone());
+        let home = TestDir::new("project");
+        let paths = Paths::new(home.to_path_buf());
         let dir = paths.axon_dir.join("site");
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(home.join("code")).unwrap();
@@ -289,7 +288,7 @@ mod tests {
         fs::write(
             dir.join(WORKSPACE_FILE),
             serde_json::json!({"folders": [
-                {"path": old}, {"path": home}, {"path": "/"}, {"path": "../../code"}
+                {"path": old}, {"path": home.to_path_buf()}, {"path": "/"}, {"path": "../../code"}
             ]})
             .to_string(),
         )
@@ -298,7 +297,5 @@ mod tests {
         let found = load_all(&paths).unwrap();
         assert_eq!(found.projects[0].code_dirs, [real_path(&home.join("code"))]);
         assert_eq!(found.problems.len(), 2);
-
-        fs::remove_dir_all(&home).unwrap();
     }
 }
