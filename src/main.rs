@@ -37,6 +37,8 @@ const USAGE: &str = "usage: axon [command]
   axon remove <name>             delete a project's folder in ~/.axon, after asking
   axon journal [name]            show what Claude noted down, for one project or all
   axon journal ask [name]        ask running sessions to add a line now
+  axon journal every <name> <minutes>
+                                 set how often Claude has to add a line, or 0 for never
   axon handoff <name>            swap a project's conversation for a fresh one that knows where it stopped
   axon nightly on [HH:MM]        do that for every project with new work, every night (03:00 if not given)
   axon nightly off               stop doing that
@@ -74,6 +76,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["journal", "ask"] => journal::ask(&paths, None),
         ["journal", "ask", name] => journal::ask(&paths, Some(name)),
         ["journal", "add", text] => journal::add(&paths, text),
+        ["journal", "every", name, minutes] => journal::every(&paths, name, minutes),
         ["journal", name] => journal::show(&paths, name),
         ["handoff", name] => handoff::run(&paths, name),
         ["nightly", "on"] => nightly::on(&paths, None),

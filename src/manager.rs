@@ -41,6 +41,16 @@ pub fn refresh(paths: &Paths) -> Result<(), String> {
     Ok(())
 }
 
+/// Given to the manager each time its session starts. Claude reads `CLAUDE.md`
+/// only once per conversation, so an open one would keep the instructions from
+/// before an update.
+pub fn current_instructions(paths: &Paths) -> String {
+    format!(
+        "Axon may have been updated since this conversation began. These are your current instructions, and they replace any earlier ones. You can read them again at any time in {}.\n\n{CLAUDE_MD}",
+        paths.manager_dir().join("CLAUDE.md").display()
+    )
+}
+
 fn write_folder(paths: &Paths) -> Result<(), String> {
     let dir = paths.manager_dir();
     if dir.join(WORKSPACE_FILE).exists() {
@@ -108,6 +118,9 @@ mod tests {
         let found = project::load_all(&paths).unwrap();
         assert!(found.projects.is_empty());
         assert_eq!(found.turned_off, ["manager"]);
+
+        // Claude Code cuts off longer text from a hook.
+        assert!(current_instructions(&paths).len() < 10_000);
 
         // Someone's own project with that name is left alone.
         fs::write(paths.manager_dir().join(WORKSPACE_FILE), "{}").unwrap();

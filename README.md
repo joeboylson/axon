@@ -18,7 +18,7 @@ axon install
 `axon install` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly` or `axon manager`
+2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`
 3. installs the Claude Code plugin from GitHub, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
 5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
@@ -55,6 +55,7 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 | `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you answer `y`. Your code folders are not touched |
 | `axon journal [name]` | shows what Claude noted down, for one project or all of them |
 | `axon journal ask [name]` | asks running sessions to add a line now, for one project or all of them |
+| `axon journal every <name> <minutes>` | sets how often Claude has to add a line in a project, or `0` for never |
 | `axon handoff <name>` | swaps a project's conversation for a fresh one that knows where it stopped |
 | `axon nightly on [HH:MM]` or `off` | does that every night for projects with new work |
 | `axon manager on` or `off` | keeps a session running for managing Axon by chatting with Claude |
@@ -130,7 +131,7 @@ Each project is a folder inside `~/.axon`:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `sessionEnabled` | `true` | whether Axon keeps a session running for the project. `axon on` and `axon off` change this for you |
-| `journalEveryMinutes` | `30` | how often Claude has to add a journal line while it works. `0` means it's never made to |
+| `journalEveryMinutes` | `30` | how often Claude has to add a journal line while it works. `0` means it's never made to. `axon journal every` changes this for you |
 
 If Axon can't read the file, or finds a setting it doesn't know, it says so and leaves a running session alone. It doesn't start a new one until the file is fixed.
 
@@ -167,7 +168,7 @@ The manager is an optional session for managing Axon by chatting, for example fr
 
 - It runs in `~/.axon/manager/`, has no code folders, and is told to leave project work to the project's own session. That's an instruction, not a lock.
 - It can list projects and turn them on or off by itself. It needs your OK to add or remove a project, or to add a folder.
-- Axon writes the files in its folder and replaces them on every update.
+- Its instructions are in `~/.axon/manager/CLAUDE.md`. Axon replaces that file on every update, and gives the manager the current version each time its session starts.
 - `manager` can't be used as a project name.
 
 Its setting is in `~/.axon/axon.settings.json`, which holds settings that aren't about one project:

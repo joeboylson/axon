@@ -8,7 +8,7 @@ use std::path::Path;
 /// The rules `axon install` adds, as (list in `permissions`, rule). Claude
 /// can't edit the files that decide what a session can do or that Axon keeps
 /// for it. Commands that change those, or delete a project, need the user's OK.
-pub const AXON_RULES: [(&str, &str); 13] = [
+pub const AXON_RULES: [(&str, &str); 14] = [
     ("allow", "Bash(axon journal *)"),
     ("allow", "Bash(axon handoff-save *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
@@ -22,6 +22,8 @@ pub const AXON_RULES: [(&str, &str); 13] = [
     ("ask", "Bash(axon manager *)"),
     ("ask", "Bash(axon handoff *)"),
     ("ask", "Bash(axon nightly *)"),
+    // Or a session could stop itself from having to keep a journal.
+    ("ask", "Bash(axon journal every *)"),
 ];
 
 /// Rules that earlier versions added and `axon install` takes out. The first one
@@ -128,7 +130,8 @@ mod tests {
                 "Bash(axon remove *)",
                 "Bash(axon manager *)",
                 "Bash(axon handoff *)",
-                "Bash(axon nightly *)"
+                "Bash(axon nightly *)",
+                "Bash(axon journal every *)"
             ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");

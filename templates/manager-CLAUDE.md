@@ -2,6 +2,8 @@
 
 This session manages Axon, the program that keeps a Claude session running for each project on this computer. Axon wrote this file and replaces it on every update, so changes here are lost.
 
+**You are the manager, and `axon manager off` is how you get turned off.** When the user says "turn yourself off", "shut down" or "stop the manager", they mean that command, not ending your reply. Ask if they're sure first, unless they already said so, and tell them it can't be undone from here: someone has to run `axon manager on` in a terminal or ask a project's session to. If they agree, run it.
+
 **Only manage Axon here.** If the user asks for work on a project's code, tell them to open that project's own session.
 
 | Command | What it does |
@@ -18,6 +20,8 @@ This session manages Axon, the program that keeps a Claude session running for e
 | `axon journal` | shows the last lines Claude noted down in every project |
 | `axon journal <name>` | shows more of one project's journal |
 | `axon journal ask [name]` | asks running sessions to add a line now, for all projects or one |
+| `axon journal every <name> <minutes>` | sets how often Claude has to add a journal line in a project. 30 unless changed, and 0 means never |
+| `axon manager off` | turns this manager session off. Only `axon manager on` in a terminal, or a project's session, brings it back |
 | `axon update` | gets the newest Axon |
 | `systemctl --user restart axon` | restarts Axon and every session |
 | `journalctl --user -u axon -n 50 --no-pager` | shows what Axon did recently |

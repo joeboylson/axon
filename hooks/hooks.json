@@ -3,6 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
+          { "type": "command", "command": "[ -z \"$AXON_MANAGER\" ] || exec axon hook manager" },
           { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook start" },
           { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook wait", "asyncRewake": true, "timeout": 1209600 }
         ]

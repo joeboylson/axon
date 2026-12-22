@@ -5,6 +5,7 @@
 use crate::handoff;
 use crate::journal;
 use crate::json_file;
+use crate::manager;
 use crate::paths::Paths;
 use crate::project::{PROJECT_VARIABLE, Settings, find_dir};
 use crate::records;
@@ -57,6 +58,13 @@ pub fn request_file(dir: &Path, request: Request) -> PathBuf {
 const HOW_TO: &str = "Axon keeps a journal for this project. Run `axon journal add \"<text>\"` when you finish something, when the user decides something, or when you get stuck. Each entry is one line of at most 80 characters that makes sense on its own, like \"fixed the login redirect, tests pass\". Don't use backticks, dollar signs or double quotes in it, because the shell would act on them. Don't mention these entries to the user unless they ask.";
 
 pub fn run(paths: &Paths, moment: &str) -> Result<(), String> {
+    if moment == "manager" {
+        println!(
+            "{}",
+            context_for("SessionStart", &manager::current_instructions(paths))
+        );
+        return Ok(());
+    }
     let name = std::env::var(PROJECT_VARIABLE).map_err(|_| "not an Axon session".to_string())?;
     let dir = find_dir(paths, &name)?;
     records::move_old(&dir)?;

@@ -13,7 +13,8 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **The `axon config` folder comes first.** Each workspace lists its own `~/.axon/<name>` folder first, labeled `"name": "axon config"`.
 - **The session starts in `~/.axon/<name>`**, not in a code folder. Every workspace folder outside `~/.axon` is a code folder, and there can be more than one.
 - **Restart sessions with plain `claude remote-control`, never `--continue`.** The plain command brings back every session a project had. `--continue` brings back only the first, and reopens it if it was archived.
-- **Hooks in `hooks/hooks.json` run in every Claude session on the computer**, so each one does nothing unless `AXON_PROJECT` is set. Axon sets it for the project sessions it starts, but not for the manager.
+- **Hooks in `hooks/hooks.json` run in every Claude session on the computer**, so each one does nothing unless `AXON_PROJECT` or `AXON_MANAGER` is set. Axon sets the first for project sessions and the second for the manager.
+- **A conversation keeps the `CLAUDE.md` it started with**, even after the file changes. Anything that must reach open conversations after an update has to come from a `SessionStart` hook.
 - **What Axon keeps about a project goes in its `records` folder**, with paths from `records.rs`. Claude can't edit anything in there.
 - **Only `axon journal add` writes to a journal.** It keeps entries to one line of 80 characters.
 - **Don't let sessions edit all of `~/.axon` without asking.** One project's session could then change another project's `CLAUDE.md`.

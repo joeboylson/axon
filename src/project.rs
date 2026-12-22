@@ -13,6 +13,8 @@ pub const SETTINGS_FILE: &str = "axon.settings.json";
 pub const MANAGER: &str = "manager";
 /// Set in every project session Axon starts, to the project's name.
 pub const PROJECT_VARIABLE: &str = "AXON_PROJECT";
+/// Set only in the manager's session.
+pub const MANAGER_VARIABLE: &str = "AXON_MANAGER";
 
 /// One folder in `~/.axon`. Its Claude session runs in `dir` and works in
 /// `code_dirs`.

@@ -326,11 +326,15 @@ impl Session {
         // `--continue`: it brings back only the first, even if it was archived.
         let mut command = Command::new("claude");
         // The manager has no journal, so its hooks have nothing to do. Clear
-        // the name in case Axon itself was started from a project's session.
+        // the other variable in case Axon itself was started from a session.
         if self.project.name == project::MANAGER {
-            command.env_remove(project::PROJECT_VARIABLE);
+            command
+                .env_remove(project::PROJECT_VARIABLE)
+                .env(project::MANAGER_VARIABLE, "1");
         } else {
-            command.env(project::PROJECT_VARIABLE, &self.project.name);
+            command
+                .env_remove(project::MANAGER_VARIABLE)
+                .env(project::PROJECT_VARIABLE, &self.project.name);
         }
         let child = command
             .args(["remote-control", "--name"])

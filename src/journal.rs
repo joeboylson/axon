@@ -2,8 +2,9 @@
 //! next session, the manager and the user can see what happened.
 
 use crate::hook::{self, Request};
+use crate::json_file;
 use crate::paths::Paths;
-use crate::project::{self, MANAGER, PROJECT_VARIABLE, find_dir};
+use crate::project::{self, MANAGER, PROJECT_VARIABLE, SETTINGS_FILE, Settings, find_dir};
 use crate::records;
 use crate::supervisor;
 use std::fs::{self, OpenOptions};
@@ -108,6 +109,27 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Sets how often Claude has to add a line. The hooks read this every time, so
+/// it works right away.
+pub fn every(paths: &Paths, name: &str, minutes: &str) -> Result<(), String> {
+    let dir = find_dir(paths, name)?;
+    let minutes: u64 = minutes.parse().map_err(|_| {
+        format!("\"{minutes}\" isn't a number of minutes. Use 30, for example, or 0 for never")
+    })?;
+    // Axon ignores a file it can't read, so don't claim a change to one worked.
+    Settings::read(&dir)?;
+    json_file::edit(&dir.join(SETTINGS_FILE), |root| {
+        root.insert("journalEveryMinutes".into(), minutes.into());
+        Ok(())
+    })?;
+    if minutes == 0 {
+        println!("✔ Claude no longer has to add journal lines in {name}");
+    } else {
+        println!("✔ Claude has to add a journal line in {name} at least every {minutes} minutes");
+    }
+    Ok(())
+}
+
 fn projects(paths: &Paths) -> Result<Vec<project::Project>, String> {
     let project::Found {
         mut projects,
@@ -125,6 +147,30 @@ fn projects(paths: &Paths) -> Result<Vec<project::Project>, String> {
 mod tests {
     use super::*;
     use crate::test_dir::TestDir;
+
+    #[test]
+    fn every_changes_only_its_own_setting() {
+        let home = TestDir::new("every");
+        let paths = Paths::new(home.to_path_buf());
+        let dir = paths.axon_dir.join("site");
+        let file = dir.join(SETTINGS_FILE);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&file, r#"{"sessionEnabled": false}"#).unwrap();
+
+        every(&paths, "site", "15").unwrap();
+        let settings = Settings::read(&dir).unwrap();
+        assert_eq!(settings.journal_every_minutes, 15);
+        assert!(!settings.session_enabled);
+        every(&paths, "site", "0").unwrap();
+        assert_eq!(Settings::read(&dir).unwrap().journal_every_minutes, 0);
+
+        for bad in ["-5", "soon", "1.5", ""] {
+            assert!(every(&paths, "site", bad).is_err(), "allowed {bad:?}");
+        }
+        assert!(every(&paths, "missing", "5").is_err());
+        fs::write(&file, "{").unwrap();
+        assert!(every(&paths, "site", "5").is_err());
+    }
 
     #[test]
     fn keeps_short_single_lines_and_refuses_the_rest() {
