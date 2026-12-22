@@ -8,7 +8,7 @@ Axon is a single Rust program and needs no other apps.
 
 ## Install
 
-You need Linux, [Rust](https://rustup.rs) 1.89 or newer, and Claude Code. You don't need to clone this repo.
+You need Linux or macOS, [Rust](https://rustup.rs) 1.89 or newer, and Claude Code. You don't need to clone this repo.
 
 ```
 cargo install --locked --git https://github.com/joeboylson/axon
@@ -20,19 +20,19 @@ axon install
 1. creates `~/.axon`
 2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`
 3. installs the Claude Code plugin from GitHub, or updates it
-4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
-5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
+4. asks whether to run Axon in the background. If yes, it sets up a service that keeps Axon running after the terminal closes and starts it each time you log in. It uses systemd on Linux and launchd on a Mac, which come with the system
+5. if yes, and on Linux only, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
 6. asks whether to keep a [manager session](#the-manager) running
 
 If Axon already runs in the background, it skips the questions and restarts it instead.
 
 While it runs in the background:
 
-| Command | What it does |
-| --- | --- |
-| `journalctl --user -u axon -f` | shows what Axon is doing |
-| `systemctl --user restart axon` | restarts it and every session |
-| `systemctl --user stop axon` | stops it and every session |
+| What | On Linux | On a Mac |
+| --- | --- | --- |
+| see what Axon is doing | `journalctl --user -u axon -f` | `tail -f ~/Library/Logs/axon.log` |
+| restart it and every session | `systemctl --user restart axon` | `launchctl kickstart -k gui/$(id -u)/dev.axon.agent` |
+| stop it and every session, until you log in again | `systemctl --user stop axon` | `launchctl bootout gui/$(id -u)/dev.axon.agent` |
 
 ## Update
 
@@ -185,11 +185,18 @@ This repo is also a Claude Code plugin, and `axon install` installs it. It has t
 
 ## Uninstall
 
-1. If Axon runs in the background, turn that off first:
+1. If Axon runs in the background, turn that off first. On Linux:
 
    ```
    systemctl --user disable --now axon
    rm ~/.config/systemd/user/axon.service
+   ```
+
+   On a Mac:
+
+   ```
+   launchctl bootout gui/$(id -u)/dev.axon.agent
+   rm ~/Library/LaunchAgents/dev.axon.agent.plist
    ```
 
 2. Remove the plugin and the program:
@@ -200,7 +207,7 @@ This repo is also a Claude Code plugin, and `axon install` installs it. It has t
    ```
 
 3. In `~/.claude/settings.json`, delete the rules that mention `axon` from `permissions`.
-4. If you chose to start Axon at boot and nothing else needs it, run `loginctl disable-linger`.
+4. If you chose to start Axon at boot on Linux and nothing else needs it, run `loginctl disable-linger`.
 5. Delete `~/.axon` if you don't want your project setups any more. Your code folders aren't in there.
 
 ## Working on Axon

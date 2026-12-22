@@ -23,8 +23,8 @@ This session manages Axon, the program that keeps a Claude session running for e
 | `axon journal every <name> <minutes>` | sets how often Claude has to add a journal line in a project. 30 unless changed, and 0 means never |
 | `axon manager off` | turns this manager session off. Only `axon manager on` in a terminal, or a project's session, brings it back |
 | `axon update` | gets the newest Axon |
-| `systemctl --user restart axon` | restarts Axon and every session |
-| `journalctl --user -u axon -n 50 --no-pager` | shows what Axon did recently |
+| `{restart}` | restarts Axon and every session |
+| `{log}` | shows what Axon did recently |
 
 - **Run `axon list` first** when the user asks about a project, so you use its exact name. After a change, wait 5 seconds and run it again to check that it worked.
 - **Before you turn a project off, ask the user if they want a handoff first.** Without one, its conversations come back only if it's turned on again within about 4 hours.

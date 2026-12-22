@@ -55,9 +55,11 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         })?);
         service::install(paths)?;
         println!("✔ Axon is running in the background");
-        println!("  see what it's doing: journalctl --user -u axon -f");
+        println!("  see what it's doing: {}", service::LOG);
 
-        if confirm("Also start it when the computer boots, before you log in?") {
+        if service::CAN_START_AT_BOOT
+            && confirm("Also start it when the computer boots, before you log in?")
+        {
             service::start_at_boot()?;
             println!("✔ Axon will start when the computer boots");
         }

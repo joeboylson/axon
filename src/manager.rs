@@ -5,12 +5,17 @@ use crate::json_file;
 use crate::new::offer_trust;
 use crate::paths::Paths;
 use crate::project::{GlobalSettings, WORKSPACE_FILE};
+use crate::service;
 use crate::supervisor;
 use crate::trust;
 use serde_json::{Value, json};
 use std::fs;
 
-const CLAUDE_MD: &str = include_str!("../templates/manager-CLAUDE.md");
+fn instructions() -> String {
+    include_str!("../templates/manager-CLAUDE.md")
+        .replace("{restart}", service::RESTART)
+        .replace("{log}", service::LOG)
+}
 
 pub fn on(paths: &Paths) -> Result<(), String> {
     write_folder(paths)?;
@@ -46,8 +51,9 @@ pub fn refresh(paths: &Paths) -> Result<(), String> {
 /// before an update.
 pub fn current_instructions(paths: &Paths) -> String {
     format!(
-        "Axon may have been updated since this conversation began. These are your current instructions, and they replace any earlier ones. You can read them again at any time in {}.\n\n{CLAUDE_MD}",
-        paths.manager_dir().join("CLAUDE.md").display()
+        "Axon may have been updated since this conversation began. These are your current instructions, and they replace any earlier ones. You can read them again at any time in {}.\n\n{}",
+        paths.manager_dir().join("CLAUDE.md").display(),
+        instructions()
     )
 }
 
@@ -61,7 +67,7 @@ fn write_folder(paths: &Paths) -> Result<(), String> {
     }
     let file = dir.join("CLAUDE.md");
     fs::create_dir_all(&dir)
-        .and_then(|_| fs::write(&file, CLAUDE_MD))
+        .and_then(|_| fs::write(&file, instructions()))
         .map_err(|e| format!("can't write {}: {e}", file.display()))?;
 
     // These are easy to undo, so the manager doesn't need to ask each time.
@@ -121,6 +127,7 @@ mod tests {
 
         // Claude Code cuts off longer text from a hook.
         assert!(current_instructions(&paths).len() < 10_000);
+        assert!(!current_instructions(&paths).contains('{'), "left a gap");
 
         // Someone's own project with that name is left alone.
         fs::write(paths.manager_dir().join(WORKSPACE_FILE), "{}").unwrap();

@@ -7,6 +7,7 @@ mod hook;
 mod install;
 mod journal;
 mod json_file;
+mod machine;
 mod manager;
 mod new;
 mod nightly;

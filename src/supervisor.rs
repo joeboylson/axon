@@ -2,10 +2,12 @@
 
 use crate::handoff::{self, Progress};
 use crate::hook::{self, Request};
+use crate::machine;
 use crate::nightly;
 use crate::paths::Paths;
 use crate::project::{self, Found, GlobalSettings, Project};
 use crate::records;
+use crate::service;
 use crate::settings;
 use crate::switch;
 use crate::trust;
@@ -65,7 +67,7 @@ fn folder_id(dir: &Path) -> std::io::Result<FolderId> {
 /// The name shown in Claude, such as `[axon:laptop] site`. It tells Axon's
 /// sessions apart from others, and from Axon on other computers.
 fn session_name(machine: &str, project: &str) -> String {
-    match machine.trim() {
+    match machine {
         "" => format!("[axon] {project}"),
         machine => format!("[axon:{machine}] {project}"),
     }
@@ -78,14 +80,20 @@ pub fn lock(paths: &Paths) -> Result<File, String> {
     let file = File::create(&path).map_err(|e| format!("can't create {}: {e}", path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(_) => Err("Axon is already running. If it's the background one, see it with `systemctl --user status axon`".into()),
+        Err(_) => Err(format!(
+            "Axon is already running. If it's the background one, see it with `{}`",
+            service::STATUS
+        )),
     }
 }
 
 /// Keeps one `claude remote-control` session running per project, and picks up
 /// projects as they're added to or removed from `~/.axon`. Never returns.
 pub fn run(paths: &Paths) -> ! {
-    let machine = fs::read_to_string(paths.machine_name()).unwrap_or_default();
+    let machine = machine::name(&paths.machine_name()).unwrap_or_else(|| {
+        eprintln!("can't find this computer's name, so session names won't show it");
+        String::new()
+    });
     let mut supervisor = Supervisor::default();
     // Not right away, since no session is running yet and it would find nothing
     // to do for the whole night.
@@ -477,7 +485,7 @@ mod tests {
 
     #[test]
     fn session_name_shows_the_machine() {
-        assert_eq!(session_name("laptop\n", "site"), "[axon:laptop] site");
+        assert_eq!(session_name("laptop", "site"), "[axon:laptop] site");
         assert_eq!(session_name("", "site"), "[axon] site");
     }
 

@@ -46,6 +46,7 @@ Run `cargo fmt`, `cargo clippy --all-targets` and `cargo test` after code change
 
 - **Edit Claude Code's JSON files only through `json_file::edit`.** It keeps key order and other settings, and never leaves a half-written file.
 - **Put new outside paths in `paths.rs`**, not inline.
+- **Axon runs on Linux and macOS.** Code for only one of them goes in the `system` modules of `process.rs` and `service.rs`. GitHub runs the tests on both for every push, and `tests/mac-service.sh` tries the background service on a real Mac.
 
 ## Working style
 

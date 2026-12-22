@@ -1,10 +1,9 @@
-//! Looks at the programs running on this computer, which Linux lists in `/proc`.
+//! Looks at the programs running on this computer.
 
-use std::fs;
 use std::os::unix::process::parent_id;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use system::{has_argument, parent_of, running_in};
 
-const PROCESSES: &str = "/proc";
 /// Only sessions that `claude remote-control` starts itself have this. Another
 /// `claude` that a session runs doesn't, though it inherits Axon's variables.
 const SESSION_ARGUMENT: &str = "--sdk-url";
@@ -37,39 +36,109 @@ pub fn own_session() -> Option<u32> {
     None
 }
 
-fn running_in(dir: &Path, argument: &str) -> Vec<u32> {
-    let (Ok(dir), Ok(entries)) = (fs::canonicalize(dir), fs::read_dir(PROCESSES)) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .filter(|id| fs::read_link(folder(*id).join("cwd")).is_ok_and(|cwd| cwd == dir))
-        .filter(|id| has_argument(*id, argument))
-        .collect()
+/// Linux lists every running program in `/proc`.
+#[cfg(target_os = "linux")]
+mod system {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn folder(id: u32) -> PathBuf {
+        Path::new("/proc").join(id.to_string())
+    }
+
+    pub fn running_in(dir: &Path, argument: &str) -> Vec<u32> {
+        let (Ok(dir), Ok(entries)) = (fs::canonicalize(dir), fs::read_dir("/proc")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .filter(|id| fs::read_link(folder(*id).join("cwd")).is_ok_and(|cwd| cwd == dir))
+            .filter(|id| has_argument(*id, argument))
+            .collect()
+    }
+
+    pub fn has_argument(id: u32, argument: &str) -> bool {
+        fs::read(folder(id).join("cmdline")).is_ok_and(|args| {
+            args.split(|b| *b == 0)
+                .any(|arg| arg == argument.as_bytes())
+        })
+    }
+
+    pub fn parent_of(id: u32) -> Option<u32> {
+        let status = fs::read_to_string(folder(id).join("status")).ok()?;
+        let line = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
+        line.trim().parse().ok()
+    }
 }
 
-fn folder(id: u32) -> PathBuf {
-    Path::new(PROCESSES).join(id.to_string())
-}
+/// macOS has no `/proc`, so ask the programs that come with it. Full paths,
+/// because a background service may not have `/usr/sbin` in its PATH.
+#[cfg(not(target_os = "linux"))]
+mod system {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
 
-fn has_argument(id: u32, argument: &str) -> bool {
-    fs::read(folder(id).join("cmdline")).is_ok_and(|args| {
-        args.split(|b| *b == 0)
-            .any(|arg| arg == argument.as_bytes())
-    })
-}
+    fn ps(args: &[&str]) -> String {
+        // `-ww` keeps long lines whole.
+        run(Command::new("/bin/ps").arg("-ww").args(args))
+    }
 
-fn parent_of(id: u32) -> Option<u32> {
-    let status = fs::read_to_string(folder(id).join("status")).ok()?;
-    let line = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
-    line.trim().parse().ok()
+    fn run(command: &mut Command) -> String {
+        let output = command.output().map(|output| output.stdout);
+        String::from_utf8_lossy(&output.unwrap_or_default()).into_owned()
+    }
+
+    pub fn running_in(dir: &Path, argument: &str) -> Vec<u32> {
+        let Ok(dir) = fs::canonicalize(dir) else {
+            return Vec::new();
+        };
+        let all = ps(&["-ax", "-o", "pid=,args="]);
+        let ids: Vec<&str> = all
+            .lines()
+            .filter_map(|line| line.trim_start().split_once(' '))
+            .filter(|(_, args)| args.split_whitespace().any(|arg| arg == argument))
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        // Prints a line like `p123` for each program, then `n/its/folder`.
+        let folders = run(Command::new("/usr/sbin/lsof")
+            .args(["-a", "-d", "cwd", "-Fn", "-p"])
+            .arg(ids.join(",")));
+        let mut id: Option<u32> = None;
+        let mut found = Vec::new();
+        for line in folders.lines() {
+            if let Some(text) = line.strip_prefix('p') {
+                id = text.parse().ok();
+            } else if line.strip_prefix('n').map(Path::new) == Some(&dir) {
+                found.extend(id);
+            }
+        }
+        found
+    }
+
+    pub fn has_argument(id: u32, argument: &str) -> bool {
+        ps(&["-o", "args=", "-p", &id.to_string()])
+            .split_whitespace()
+            .any(|arg| arg == argument)
+    }
+
+    pub fn parent_of(id: u32) -> Option<u32> {
+        ps(&["-o", "ppid=", "-p", &id.to_string()])
+            .trim()
+            .parse()
+            .ok()
+    }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::test_dir::TestDir;
+    use std::fs;
     use std::process::{Child, Command, Stdio};
 
     /// A stand-in for Claude with one argument. It runs until it's killed.

@@ -35,7 +35,7 @@ impl Paths {
         self.axon_dir.join(crate::project::MANAGER)
     }
 
-    /// Where Linux keeps this computer's name.
+    /// Where Linux keeps this computer's name. Other systems don't have it.
     pub fn machine_name(&self) -> PathBuf {
         "/proc/sys/kernel/hostname".into()
     }
@@ -59,11 +59,9 @@ impl Paths {
             .join("bridge-pointer.json")
     }
 
-    /// The systemd service that runs Axon in the background.
+    /// The systemd or launchd file that runs Axon in the background.
     pub fn service_file(&self) -> PathBuf {
-        self.home
-            .join(".config/systemd/user")
-            .join(crate::service::NAME)
+        self.home.join(crate::service::FILE)
     }
 
     /// Only one Axon may keep sessions running at a time. It holds a lock on
