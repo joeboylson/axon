@@ -53,19 +53,25 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
 }
 
-fn keep_running(paths: &Paths) -> Result<(), String> {
-    // Two copies would start every session twice. The lock lasts until this
-    // process ends, so hold the file open for the whole run.
-    let lock = std::fs::File::create(paths.lock_file())
-        .map_err(|e| format!("can't create {}: {e}", paths.lock_file().display()))?;
-    if lock.try_lock().is_err() {
-        return Err("Axon is already running. If it's the background one, see it with `systemctl --user status axon`".into());
+fn check_installed(paths: &Paths) -> Result<(), String> {
+    if paths.axon_dir.is_dir() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} doesn't exist yet. Run `axon install` first",
+            paths.axon_dir.display()
+        ))
     }
+}
 
+fn keep_running(paths: &Paths) -> Result<(), String> {
+    check_installed(paths)?;
+    let _lock = supervisor::lock(paths)?;
     supervisor::run(paths)
 }
 
 fn list(paths: &Paths) -> Result<(), String> {
+    check_installed(paths)?;
     let found = project::load_all(paths)?;
     for problem in &found.problems {
         eprintln!("{problem}");

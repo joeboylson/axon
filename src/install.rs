@@ -6,6 +6,7 @@ use crate::paths::Paths;
 use crate::prompt::confirm;
 use crate::service;
 use crate::settings;
+use crate::supervisor;
 use std::fs;
 use std::process::Command;
 
@@ -42,6 +43,10 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         return service::install(&paths.service_file());
     }
     if confirm("Run Axon in the background, and start it each time you log in?") {
+        // The background copy would stop at once if another one is running.
+        drop(supervisor::lock(paths).map_err(|e| {
+            format!("{e}. Stop it, then run `axon install` again to run it in the background")
+        })?);
         service::install(&paths.service_file())?;
         println!("✔ Axon is running in the background");
         println!("  see what it's doing: journalctl --user -u axon -f");

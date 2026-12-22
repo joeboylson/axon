@@ -18,9 +18,6 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const QUICK_EXIT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(300);
-/// Failed starts in a row before giving up on the last conversation. With the
-/// waits above that's a bit over a minute, enough for a short network outage.
-const RESUME_TRIES: u32 = 5;
 /// How long a removed project's session gets to shut down before it's forced.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
@@ -40,8 +37,6 @@ struct Session {
     folder: Option<FolderId>,
     started_at: Instant,
     next_start: Instant,
-    /// Pick the last conversation back up on the next start.
-    resume: bool,
     /// Failed starts in a row. Each one doubles the wait before the next try.
     failures: u32,
     /// Already said that this project is waiting to be trusted.
@@ -64,6 +59,17 @@ fn session_name(machine: &str, project: &str) -> String {
     match machine.trim() {
         "" => format!("[axon] {project}"),
         machine => format!("[axon:{machine}] {project}"),
+    }
+}
+
+/// Makes sure only one Axon runs at a time, since two would start every session
+/// twice. The lock lasts until the returned file is closed.
+pub fn lock(paths: &Paths) -> Result<File, String> {
+    let path = paths.lock_file();
+    let file = File::create(&path).map_err(|e| format!("can't create {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(_) => Err("Axon is already running. If it's the background one, see it with `systemctl --user status axon`".into()),
     }
 }
 
@@ -133,7 +139,6 @@ impl Session {
             folder: None,
             started_at: now,
             next_start: now,
-            resume: false,
             failures: 0,
             waiting_for_trust: false,
             stop_by: None,
@@ -221,22 +226,20 @@ impl Session {
             Err(e) => return self.failed(&format!("can't write to {LOG_FILE}: {e}")),
         };
 
-        let mut command = Command::new("claude");
-        command
+        // A plain start brings back every session this project had. Don't use
+        // `--continue`: it brings back only the first, even if it was archived.
+        let child = Command::new("claude")
             .args(["remote-control", "--name"])
             .arg(session_name(machine, &self.project.name))
             .current_dir(&self.project.dir)
             .stdin(Stdio::null())
             .stdout(log)
-            .stderr(log_for_errors);
-        if self.resume {
-            command.arg("--continue");
-        }
+            .stderr(log_for_errors)
+            .spawn();
 
-        match command.spawn() {
+        match child {
             Ok(child) => {
-                let how = if self.resume { "resumed" } else { "started" };
-                self.say(&format!("{how} in {}", self.project.dir.display()));
+                self.say(&format!("started in {}", self.project.dir.display()));
                 self.child = Some(child);
                 self.started_at = Instant::now();
             }
@@ -249,18 +252,9 @@ impl Session {
 
         if self.started_at.elapsed() >= QUICK_EXIT {
             self.failures = 0;
-            self.resume = true;
             self.next_start = Instant::now();
         } else {
             self.failed("stopped right after starting");
-            // `--continue` also fails when there's nothing recent to pick back
-            // up. That looks the same as a network outage, so try for a while
-            // before starting a fresh conversation.
-            if self.resume && self.failures >= RESUME_TRIES {
-                self.say("can't pick up the last conversation, starting a new one");
-                self.resume = false;
-                self.next_start = Instant::now();
-            }
         }
     }
 
@@ -350,22 +344,18 @@ mod tests {
     }
 
     #[test]
-    fn keeps_trying_to_resume_before_starting_fresh() {
+    fn waits_only_after_a_quick_stop() {
         let mut session = Session::new(Project {
             name: "site".into(),
             dir: "/nowhere".into(),
             code_dirs: Vec::new(),
         });
-        session.resume = true;
-        for _ in 1..RESUME_TRIES {
-            session.started_at = Instant::now();
-            session.stopped("test");
-            assert!(session.resume);
-            assert!(session.next_start > Instant::now());
-        }
-        session.started_at = Instant::now();
         session.stopped("test");
-        assert!(!session.resume);
+        assert!(session.next_start > Instant::now());
+
+        session.started_at = Instant::now() - QUICK_EXIT;
+        session.stopped("test");
         assert!(session.next_start <= Instant::now());
+        assert_eq!(session.failures, 0);
     }
 }

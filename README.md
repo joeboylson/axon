@@ -27,11 +27,11 @@ If Axon already runs in the background, it skips both questions and restarts it 
 
 While it runs in the background:
 
-```
-journalctl --user -u axon -f        see what Axon is doing
-systemctl --user restart axon       restart it and every session
-systemctl --user stop axon          stop it and every session
-```
+| Command | What it does |
+| --- | --- |
+| `journalctl --user -u axon -f` | shows what Axon is doing |
+| `systemctl --user restart axon` | restarts it and every session |
+| `systemctl --user stop axon` | stops it and every session |
 
 ## Update
 
@@ -43,15 +43,14 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 
 ## Running it
 
-```
-axon                           keep a Claude session running for every project in ~/.axon
-axon list                      show each project and the code folders its session works in
-axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
-axon add-folder <name> <folder>...
-                               give a project more code folders
-axon install                   set up everything Axon needs, safe to run again
-axon update                    get the newest version from GitHub
-```
+| Command | What it does |
+| --- | --- |
+| `axon` | keeps a Claude session running for every project in `~/.axon` |
+| `axon list` | shows each project and the code folders its session works in |
+| `axon new <name> <folder>...` | creates a project in `~/.axon` for one or more code folders |
+| `axon add-folder <name> <folder>...` | gives a project more code folders |
+| `axon install` | sets up everything Axon needs, safe to run again |
+| `axon update` | gets the newest version from GitHub |
 
 If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running.
 
@@ -63,7 +62,7 @@ Axon checks `~/.axon` every 2 seconds, so you don't need to restart it when proj
 - **Delete a project's folder** and its session stops. The other sessions keep running.
 - **Change a project's code folders** and its session uses them the next time it starts.
 
-Each session's output goes to `~/.axon/<name>/logs/axon.log`. When a session stops, Axon restarts it and picks the last conversation back up. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes. After 5 failed tries in a row, a little over a minute, it stops trying to pick up the old conversation and starts a new one.
+Each session's output goes to `~/.axon/<name>/logs/axon.log`. When a session stops, Axon restarts it, and Claude brings back the conversations that project had open. That works for about 4 hours, or until you archive them. After that, you get a new one. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes.
 
 **Before Axon can start a project, Claude Code has to trust its folder.** Claude Code saves trust one folder at a time in `~/.claude.json`, and trusting `~/.axon` doesn't cover the folders inside it. So `axon new` checks the new folder, shows the exact change it would make to `~/.claude.json`, and makes it only if you answer `y`. It changes nothing else in that file. If you answer no, or for a project made by hand, run `claude` once in `~/.axon/<name>` and accept the prompt.
 
@@ -111,14 +110,41 @@ Each project is a folder inside `~/.axon`:
 
 This repo is also a Claude Code plugin, and `axon install` installs it. Its skill creates new projects by running `axon new`. Start it with `/axon:new-project`, or ask for a "new axon project".
 
+## Uninstall
+
+1. If Axon runs in the background, turn that off first:
+
+   ```
+   systemctl --user disable --now axon
+   rm ~/.config/systemd/user/axon.service
+   ```
+
+2. Remove the plugin and the program:
+
+   ```
+   claude plugin marketplace remove axon
+   cargo uninstall axon
+   ```
+
+3. In `~/.claude/settings.json`, delete the rules that mention `axon` from `permissions`.
+4. If you chose to start Axon at boot and nothing else needs it, run `loginctl disable-linger`.
+5. Delete `~/.axon` if you don't want your project setups any more. Your code folders aren't in there.
+
 ## Working on Axon
 
 From a clone of this repo:
 
-```
-claude plugin marketplace add "$PWD"     use the plugin from this folder; do this before the first `axon install`
-cargo install --path . && axon install   run your local version
-```
+1. Before the first `axon install`, tell Claude Code to use the plugin from this folder:
+
+   ```
+   claude plugin marketplace add "$PWD"
+   ```
+
+2. Install and run your local version:
+
+   ```
+   cargo install --path . && axon install
+   ```
 
 `axon update` replaces your local version with the one on GitHub.
 
