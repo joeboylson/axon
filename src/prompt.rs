@@ -1,3 +1,5 @@
+//! Yes/no questions.
+
 use std::io::Write;
 
 /// Asks a yes/no question. Anything but y or yes, including no answer at all,

@@ -1,3 +1,5 @@
+//! `axon`: keeps the sessions matched to `~/.axon`, and restarts any that stop.
+
 use crate::handoff::{self, Progress};
 use crate::hook::{self, Request};
 use crate::nightly;

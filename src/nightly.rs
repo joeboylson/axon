@@ -88,7 +88,10 @@ pub fn run_if_due(paths: &Paths) -> Result<(), String> {
             && has_new_work(dir)
         {
             eprintln!("[{}] nightly restart, asking for a handoff", project.name);
-            hook::ask(dir, Request::Handoff)?;
+            // The others still get theirs.
+            if let Err(e) = hook::ask(dir, Request::Handoff) {
+                eprintln!("[{}] {e}", project.name);
+            }
         }
     }
     Ok(())

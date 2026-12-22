@@ -1,3 +1,5 @@
+//! Reads the projects in `~/.axon`, and their settings.
+
 use crate::json_file;
 use crate::nightly;
 use crate::paths::Paths;

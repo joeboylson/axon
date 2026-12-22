@@ -1,3 +1,5 @@
+//! A temporary folder for each test.
+
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};

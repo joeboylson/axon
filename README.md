@@ -131,7 +131,7 @@ Each project is a folder inside `~/.axon`:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `sessionEnabled` | `true` | whether Axon keeps a session running for the project. `axon on` and `axon off` change this for you |
-| `journalEveryMinutes` | `30` | how often Claude has to add a journal line while it works. `0` means it's never made to. `axon journal every` changes this for you |
+| `journalEveryMinutes` | `30` | how often Claude has to add a journal line while it works. `0` means it's never made to. Nightly restarts skip a project with no new lines, so they may stop for it. `axon journal every` changes this for you |
 
 If Axon can't read the file, or finds a setting it doesn't know, it says so and leaves a running session alone. It doesn't start a new one until the file is fixed.
 
@@ -236,29 +236,6 @@ templates/
   project-CLAUDE.md  the CLAUDE.md that `axon new` writes into each project
   manager-CLAUDE.md  the CLAUDE.md for the manager session
   handoff-*.md       what Claude is told when it writes or picks up a handoff
-src/
-  main.rs            reads the command and runs it
-  paths.rs           every file and folder outside the repo that Axon touches
-  project.rs         reads the projects in ~/.axon
-  supervisor.rs      `axon`: keeps the sessions matched to ~/.axon and restarts any that stop
-  new.rs             `axon new`
-  add_folder.rs      `axon add-folder`
-  switch.rs          `axon off` and `axon on`
-  remove.rs          `axon remove`
-  manager.rs         `axon manager`
-  journal.rs         `axon journal`
-  handoff.rs         `axon handoff`
-  process.rs         finds running sessions
-  records.rs         where a project's log, journal and handoffs are
-  nightly.rs         `axon nightly`
-  hook.rs            what Claude Code runs to keep the journal going and wake sessions
-  install.rs         `axon install`
-  update.rs          `axon update`
-  command.rs         runs other programs, like `cargo` and `systemctl`
-  service.rs         runs Axon in the background with systemd
-  prompt.rs          yes/no questions
-  settings.rs        the Claude settings Axon manages
-  trust.rs           marks a new project trusted in ~/.claude.json
-  test_dir.rs        a temporary folder for each test
-  json_file.rs       careful edits to JSON files Claude Code also uses
+src/                 each file starts with what it does
+tests/               runs the real program the way Claude Code does
 ```

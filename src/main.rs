@@ -1,3 +1,5 @@
+//! Reads the command and runs it.
+
 mod add_folder;
 mod command;
 mod handoff;

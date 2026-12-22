@@ -124,6 +124,9 @@ pub fn every(paths: &Paths, name: &str, minutes: &str) -> Result<(), String> {
     })?;
     if minutes == 0 {
         println!("✔ Claude no longer has to add journal lines in {name}");
+        println!(
+            "  Nightly restarts skip a project with no new lines, so they may stop for {name}."
+        );
     } else {
         println!("✔ Claude has to add a journal line in {name} at least every {minutes} minutes");
     }

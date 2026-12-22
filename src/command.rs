@@ -1,3 +1,5 @@
+//! Runs other programs, like `cargo` and `systemctl`.
+
 use std::io::ErrorKind;
 use std::process::Command;
 

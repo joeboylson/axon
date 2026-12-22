@@ -1,3 +1,5 @@
+//! Every file and folder outside this repo that Axon reads or writes.
+
 use std::path::{Path, PathBuf};
 
 /// Every file and folder outside this repo that Axon reads or writes.
