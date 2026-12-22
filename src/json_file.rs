@@ -52,7 +52,10 @@ pub fn object<'a>(
 
 /// Writes a temporary file next to `path`, then swaps it in, so Claude Code
 /// never reads a half-written file. Keeps the old file's permissions.
+/// If `path` is a link, changes the file it points to and keeps the link.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let real_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = real_path.as_path();
     let parent = path.parent().map(PathBuf::from).unwrap_or_default();
     fs::create_dir_all(&parent)?;
     let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -62,4 +65,30 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
         fs::set_permissions(&temp, meta.permissions())?;
     }
     fs::rename(&temp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_keeps_a_linked_file_linked() {
+        let dir = std::env::temp_dir().join(format!("axon-json-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.json");
+        let link = dir.join("link.json");
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        edit(&link, |root| {
+            root.insert("a".into(), Value::Bool(true));
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(read(&real).unwrap(), serde_json::json!({"a": true}));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

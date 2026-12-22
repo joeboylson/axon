@@ -1,3 +1,4 @@
+mod add_folder;
 mod json_file;
 mod new;
 mod paths;
@@ -17,7 +18,9 @@ const USAGE: &str = "usage: axon [command]
   axon                           keep a Claude session running for every project in ~/.axon
   axon list                      show each project and the code folders its session works in
   axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
-  axon setup                     one-time setup: create ~/.axon, allow edits there, install the plugin";
+  axon add-folder <name> <folder>...
+                                 give a project more code folders
+  axon setup                     one-time setup: create ~/.axon, set Claude's rules for it, install the plugin";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -39,10 +42,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
     {
         [] => keep_running(&paths),
         ["list"] => list(&paths),
-        ["new", name, folders @ ..] => {
-            let folders: Vec<String> = folders.iter().map(|f| f.to_string()).collect();
-            new::run(&paths, name, &folders)
-        }
+        ["new", name, folders @ ..] => new::run(&paths, name, folders),
+        ["add-folder", name, folders @ ..] => add_folder::run(&paths, name, folders),
         ["setup"] => setup::run(&paths),
         _ => Err(USAGE.into()),
     }
@@ -61,9 +62,9 @@ fn keep_running(paths: &Paths) -> Result<(), String> {
 }
 
 fn list(paths: &Paths) -> Result<(), String> {
-    let found = project::load_all(&paths.axon_dir)?;
-    for reason in &found.skipped {
-        eprintln!("{reason}");
+    let found = project::load_all(paths)?;
+    for problem in &found.problems {
+        eprintln!("{problem}");
     }
     for p in &found.projects {
         println!("{}  ({})", p.name, p.dir.display());

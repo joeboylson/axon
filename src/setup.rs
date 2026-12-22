@@ -16,11 +16,13 @@ pub fn run(paths: &Paths) -> Result<(), String> {
     println!("✔ {} exists", paths.axon_dir.display());
 
     let user_settings = paths.user_settings();
-    let rule = settings::AXON_EDIT_RULE;
-    if settings::allow_axon_edits(&user_settings)? {
-        println!("✔ added {rule} to {}", user_settings.display());
+    if settings::add_axon_rules(&user_settings)? {
+        println!("✔ {} now has these rules:", user_settings.display());
+        for (list, rule) in settings::AXON_RULES {
+            println!("    {list}: {rule}");
+        }
     } else {
-        println!("✔ {} already allows {rule}", user_settings.display());
+        println!("✔ {} already has Axon's rules", user_settings.display());
     }
 
     // `marketplace add` fails if it's already added, which is fine.

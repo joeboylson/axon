@@ -16,7 +16,7 @@ axon setup
 `axon setup` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds `Edit(~/.axon/**)` to `permissions.allow` in `~/.claude/settings.json`, so sessions can edit their own project folders without asking
+2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace`, because that file decides which folders a session can access. Claude has to ask before running `axon new` or `axon add-folder`
 3. installs the Claude Code plugin from this repo
 4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
 5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
@@ -37,8 +37,12 @@ After `cargo install` puts a new version in place, run `axon setup` again or `sy
 axon                           keep a Claude session running for every project in ~/.axon
 axon list                      show each project and the code folders its session works in
 axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
+axon add-folder <name> <folder>...
+                               give a project more code folders
 axon setup                     one-time setup
 ```
+
+If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running.
 
 Only one Axon runs at a time. A second one stops with a message instead of starting every session twice.
 
@@ -48,7 +52,7 @@ Axon checks `~/.axon` every 2 seconds, so you don't need to restart it when proj
 - **Delete a project's folder** and its session stops. The other sessions keep running.
 - **Change a project's code folders** and its session uses them the next time it starts.
 
-Each session's output goes to `~/.axon/<name>/logs/axon.log`. When a session stops, Axon restarts it and picks the last conversation back up. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes.
+Each session's output goes to `~/.axon/<name>/logs/axon.log`. When a session stops, Axon restarts it and picks the last conversation back up. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes. After 5 failed tries in a row, a little over a minute, it stops trying to pick up the old conversation and starts a new one.
 
 **Before Axon can start a project, Claude Code has to trust its folder.** Claude Code saves trust one folder at a time in `~/.claude.json`, and trusting `~/.axon` doesn't cover the folders inside it. So `axon new` checks the new folder, shows the exact change it would make to `~/.claude.json`, and makes it only if you answer `y`. It changes nothing else in that file. If you answer no, or for a project made by hand, run `claude` once in `~/.axon/<name>` and accept the prompt.
 
@@ -85,9 +89,12 @@ Each project is a folder inside `~/.axon`:
 }
 ```
 
-- Use full paths everywhere.
+- Use full paths everywhere. Axon also understands short ones, since VS Code sometimes writes them.
+- If a code folder doesn't exist, Axon says so and starts the session anyway.
 - List the project's own `~/.axon/<name>` folder first, with the label `axon config`.
 - Every folder outside `~/.axon` is a code folder. You can list as many as you like.
+- To add one later, run `axon add-folder <name> <folder>` or edit the file yourself. The command leaves a file with comments alone, since saving it would lose them.
+- Axon never gives a session your whole home folder, or any folder that contains it, even if the workspace file lists it.
 
 ## Claude Code plugin
 
@@ -110,10 +117,11 @@ src/
   project.rs         reads the projects in ~/.axon
   supervisor.rs      `axon`: keeps the sessions matched to ~/.axon and restarts any that stop
   new.rs             `axon new`
+  add_folder.rs      `axon add-folder`
   setup.rs           `axon setup`
   service.rs         runs Axon in the background with systemd
   prompt.rs          yes/no questions
-  settings.rs        the two Claude settings Axon manages
+  settings.rs        the Claude settings Axon manages
   trust.rs           marks a new project trusted in ~/.claude.json
   json_file.rs       careful edits to JSON files Claude Code also uses
 ```

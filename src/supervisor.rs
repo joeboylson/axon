@@ -3,6 +3,8 @@ use crate::project::{self, Found, Project};
 use crate::settings;
 use crate::trust;
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -16,6 +18,9 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const QUICK_EXIT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(300);
+/// Failed starts in a row before giving up on the last conversation. With the
+/// waits above that's a bit over a minute, enough for a short network outage.
+const RESUME_TRIES: u32 = 5;
 /// How long a removed project's session gets to shut down before it's forced.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
@@ -30,6 +35,9 @@ struct Supervisor {
 struct Session {
     project: Project,
     child: Option<Child>,
+    /// Which folder the last start used, to notice if it's been replaced by a
+    /// new one with the same name.
+    folder: Option<FolderId>,
     started_at: Instant,
     next_start: Instant,
     /// Pick the last conversation back up on the next start.
@@ -42,13 +50,21 @@ struct Session {
     stop_by: Option<Instant>,
 }
 
+/// The disk and inode number, which stay the same for as long as a folder
+/// exists.
+type FolderId = (u64, u64);
+
+fn folder_id(dir: &Path) -> std::io::Result<FolderId> {
+    fs::metadata(dir).map(|meta| (meta.dev(), meta.ino()))
+}
+
 /// Keeps one `claude remote-control` session running per project, and picks up
 /// projects as they're added to or removed from `~/.axon`. Never returns.
 pub fn run(paths: &Paths) -> ! {
     let claude_json = paths.claude_json();
     let mut supervisor = Supervisor::default();
     loop {
-        supervisor.update(project::load_all(&paths.axon_dir));
+        supervisor.update(project::load_all(paths));
         for session in &mut supervisor.sessions {
             session.check(&claude_json);
         }
@@ -60,21 +76,26 @@ pub fn run(paths: &Paths) -> ! {
 impl Supervisor {
     /// Matches the sessions to the projects found in `~/.axon`.
     fn update(&mut self, found: Result<Found, String>) {
-        let Found { projects, skipped } = found.unwrap_or_else(|e| Found {
+        let Found { projects, problems } = found.unwrap_or_else(|e| Found {
             projects: Vec::new(),
-            skipped: vec![e],
+            problems: vec![e],
         });
-        for problem in &skipped {
+        for problem in &problems {
             if !self.reported.contains(problem) {
                 eprintln!("{problem}");
             }
         }
-        self.reported = skipped;
+        self.reported = problems;
 
-        // Only a missing folder means the project was removed. One that can't
-        // be read may just be in the middle of an edit, so leave it running.
+        // Only a missing or replaced folder means the project was removed. One
+        // that can't be read may just be in the middle of an edit, so leave it
+        // running. A replaced project is added again once its old session ends.
         for session in &mut self.sessions {
-            if matches!(session.project.dir.try_exists(), Ok(false)) {
+            let removed = match folder_id(&session.project.dir) {
+                Ok(id) => session.folder.is_some_and(|started_in| started_in != id),
+                Err(e) => e.kind() == ErrorKind::NotFound,
+            };
+            if removed {
                 session.stop();
             }
         }
@@ -99,6 +120,7 @@ impl Session {
         Session {
             project,
             child: None,
+            folder: None,
             started_at: now,
             next_start: now,
             resume: false,
@@ -173,6 +195,10 @@ impl Session {
     }
 
     fn start(&mut self) {
+        match folder_id(&self.project.dir) {
+            Ok(id) => self.folder = Some(id),
+            Err(e) => return self.failed(&format!("can't open its folder: {e}")),
+        }
         if let Err(e) = settings::sync(&self.project) {
             return self.failed(&e);
         }
@@ -214,13 +240,16 @@ impl Session {
             self.failures = 0;
             self.resume = true;
             self.next_start = Instant::now();
-        } else if self.resume {
-            // `--continue` exits right away when there's nothing recent to
-            // pick back up, so start a fresh conversation instead.
-            self.resume = false;
-            self.next_start = Instant::now();
         } else {
             self.failed("stopped right after starting");
+            // `--continue` also fails when there's nothing recent to pick back
+            // up. That looks the same as a network outage, so try for a while
+            // before starting a fresh conversation.
+            if self.resume && self.failures >= RESUME_TRIES {
+                self.say("can't pick up the last conversation, starting a new one");
+                self.resume = false;
+                self.next_start = Instant::now();
+            }
         }
     }
 
@@ -260,35 +289,66 @@ mod tests {
 
     #[test]
     fn update_follows_the_folders_in_axon_dir() {
-        let axon_dir =
+        let root =
             std::env::temp_dir().join(format!("axon-supervisor-test-{}", std::process::id()));
+        let paths = Paths::new(root.clone());
+        let axon_dir = &paths.axon_dir;
+        fs::create_dir_all(root.join("code")).unwrap();
         let add = |name: &str| {
             let dir = axon_dir.join(name);
             fs::create_dir_all(&dir).unwrap();
             let file = dir.join(project::WORKSPACE_FILE);
-            fs::write(&file, r#"{"folders": [{"path": "/code"}]}"#).unwrap();
+            fs::write(&file, r#"{"folders": [{"path": "../../code"}]}"#).unwrap();
             file
         };
         let mut supervisor = Supervisor::default();
 
         let one = add("one");
-        supervisor.update(project::load_all(&axon_dir));
+        supervisor.update(project::load_all(&paths));
         assert_eq!(names(&supervisor), ["one"]);
 
         add("two");
-        supervisor.update(project::load_all(&axon_dir));
+        supervisor.update(project::load_all(&paths));
         assert_eq!(names(&supervisor), ["one", "two"]);
 
         // A broken workspace file doesn't stop a session.
         fs::write(&one, "{").unwrap();
-        supervisor.update(project::load_all(&axon_dir));
+        supervisor.update(project::load_all(&paths));
         assert!(supervisor.sessions.iter().all(|s| s.stop_by.is_none()));
 
         fs::remove_dir_all(axon_dir.join("one")).unwrap();
-        supervisor.update(project::load_all(&axon_dir));
+        supervisor.update(project::load_all(&paths));
         supervisor.sessions.retain(|s| !s.is_finished());
         assert_eq!(names(&supervisor), ["two"]);
 
-        fs::remove_dir_all(&axon_dir).unwrap();
+        // A folder replaced by a new one with the same name counts as removed.
+        let two = axon_dir.join("two");
+        supervisor.sessions[0].folder = Some(folder_id(&two).unwrap());
+        fs::rename(&two, axon_dir.join("old")).unwrap();
+        add("two");
+        supervisor.update(project::load_all(&paths));
+        assert!(supervisor.sessions[0].stop_by.is_some());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn keeps_trying_to_resume_before_starting_fresh() {
+        let mut session = Session::new(Project {
+            name: "site".into(),
+            dir: "/nowhere".into(),
+            code_dirs: Vec::new(),
+        });
+        session.resume = true;
+        for _ in 1..RESUME_TRIES {
+            session.started_at = Instant::now();
+            session.stopped("test");
+            assert!(session.resume);
+            assert!(session.next_start > Instant::now());
+        }
+        session.started_at = Instant::now();
+        session.stopped("test");
+        assert!(!session.resume);
+        assert!(session.next_start <= Instant::now());
     }
 }

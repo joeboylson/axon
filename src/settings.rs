@@ -1,13 +1,19 @@
-//! The two Claude Code settings Axon manages.
+//! The Claude Code settings Axon manages.
 
 use crate::json_file;
 use crate::project::Project;
 use serde_json::Value;
 use std::path::Path;
 
-/// The rule `axon setup` adds so every session can edit anything in ~/.axon
-/// without asking.
-pub const AXON_EDIT_RULE: &str = "Edit(~/.axon/**)";
+/// The rules `axon setup` adds, as (list in `permissions`, rule). Sessions can
+/// edit ~/.axon without asking, except workspace files, which decide what a
+/// session can access. The commands that change those need the user's OK.
+pub const AXON_RULES: [(&str, &str); 4] = [
+    ("allow", "Edit(~/.axon/**)"),
+    ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
+    ("ask", "Bash(axon add-folder *)"),
+    ("ask", "Bash(axon new *)"),
+];
 
 /// Sets `permissions.additionalDirectories` in the project's
 /// `.claude/settings.json` to its code folders, so the session can work in
@@ -28,23 +34,26 @@ pub fn sync(project: &Project) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds `AXON_EDIT_RULE` to `permissions.allow` in the user's settings file.
-/// Returns whether the file changed.
-pub fn allow_axon_edits(user_settings: &Path) -> Result<bool, String> {
+/// Adds `AXON_RULES` to the user's settings file. Returns whether the file
+/// changed.
+pub fn add_axon_rules(user_settings: &Path) -> Result<bool, String> {
     json_file::edit(user_settings, |root| {
-        let allow = json_file::object(root, "permissions", user_settings)?
-            .entry("allow")
-            .or_insert_with(|| Value::Array(Vec::new()))
-            .as_array_mut()
-            .ok_or_else(|| {
-                format!(
-                    "\"permissions.allow\" in {} isn't a list",
-                    user_settings.display()
-                )
-            })?;
-        let rule = Value::String(AXON_EDIT_RULE.into());
-        if !allow.contains(&rule) {
-            allow.push(rule);
+        let permissions = json_file::object(root, "permissions", user_settings)?;
+        for (list, rule) in AXON_RULES {
+            let rules = permissions
+                .entry(list)
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .ok_or_else(|| {
+                    format!(
+                        "\"permissions.{list}\" in {} isn't a list",
+                        user_settings.display()
+                    )
+                })?;
+            let rule = Value::String(rule.into());
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
         }
         Ok(())
     })
@@ -56,7 +65,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn allow_axon_edits_adds_the_rule_once_and_keeps_other_settings() {
+    fn add_axon_rules_adds_each_rule_once_and_keeps_other_settings() {
         let dir = std::env::temp_dir().join(format!("axon-settings-test-{}", std::process::id()));
         let path = dir.join("settings.json");
         fs::create_dir_all(&dir).unwrap();
@@ -66,14 +75,22 @@ mod tests {
         )
         .unwrap();
 
-        assert!(allow_axon_edits(&path).unwrap());
-        assert!(!allow_axon_edits(&path).unwrap());
+        assert!(add_axon_rules(&path).unwrap());
+        assert!(!add_axon_rules(&path).unwrap());
 
         let text = fs::read_to_string(&path).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             value["permissions"]["allow"],
-            serde_json::json!([AXON_EDIT_RULE])
+            serde_json::json!(["Edit(~/.axon/**)"])
+        );
+        assert_eq!(
+            value["permissions"]["deny"],
+            serde_json::json!(["Edit(~/.axon/*/axon.code-workspace)"])
+        );
+        assert_eq!(
+            value["permissions"]["ask"],
+            serde_json::json!(["Bash(axon add-folder *)", "Bash(axon new *)"])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");
         assert!(

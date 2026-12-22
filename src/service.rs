@@ -20,13 +20,12 @@ pub fn install(service_file: &Path) -> Result<(), String> {
     let text = format!(
         "[Unit]
 Description=Axon: keeps a Claude Code session running for each project in ~/.axon
-After=network-online.target
 
 [Service]
 ExecStart={axon}
 Restart=on-failure
 RestartSec=5
-Environment=PATH={path}
+Environment=\"PATH={path}\"
 
 [Install]
 WantedBy=default.target
