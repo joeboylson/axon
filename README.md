@@ -18,12 +18,13 @@ axon install
 `axon install` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace`, because that file decides which folders a session can access. Claude has to ask before running `axon new`, `axon add-folder` or `axon remove`
+2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove` or `axon manager`
 3. installs the Claude Code plugin from GitHub, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
 5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
+6. asks whether to keep a [manager session](#the-manager) running
 
-If Axon already runs in the background, it skips both questions and restarts it instead.
+If Axon already runs in the background, it skips the questions and restarts it instead.
 
 While it runs in the background:
 
@@ -46,12 +47,13 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 | Command | What it does |
 | --- | --- |
 | `axon` | keeps a Claude session running for every project in `~/.axon` |
-| `axon list` | shows each project and the code folders its session works in |
+| `axon list` | shows each project, its code folders, and whether its session is `running`, `off` or `not running`. `running` means its program is open, not that it's connected |
 | `axon new <name> <folder>...` | creates a project in `~/.axon` for one or more code folders |
 | `axon add-folder <name> <folder>...` | gives a project more code folders |
 | `axon off <name>` | stops a project's session and keeps it off, even after a reboot. Its open conversations come back if you turn it on again within about 4 hours |
 | `axon on <name>` | turns a project back on |
 | `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you answer `y`. Your code folders are not touched |
+| `axon manager on` or `off` | keeps a session running for managing Axon by chatting with Claude |
 | `axon install` | sets up everything Axon needs, safe to run again |
 | `axon update` | gets the newest version from GitHub |
 
@@ -87,7 +89,7 @@ Each project is a folder inside `~/.axon`:
 - **Every project folder has an `axon.code-workspace` file.** It is a normal VS Code workspace file, so you can open the project in VS Code too.
 - **The session starts in this folder**, not in the code folders. Its `CLAUDE.md` tells Claude to do the work in the code folders.
 - **Axon writes `.claude/settings.json`** in this folder before each start. It sets `permissions.additionalDirectories` to the code folders so Claude can work in them, and leaves every other setting alone.
-- **An `axon.off` file means the project is off.** `axon off` adds it and `axon on` deletes it.
+- **`axon.settings.json` holds Axon's settings for the project**, if it has any.
 - **The folder can hold other files** besides these. `axon remove` deletes those too.
 
 ### The workspace file
@@ -109,6 +111,37 @@ Each project is a folder inside `~/.axon`:
 - Every folder outside `~/.axon` is a code folder. You can list as many as you like.
 - To add one later, run `axon add-folder <name> <folder>` or edit the file yourself. The command leaves a file with comments alone, since saving it would lose them.
 - Axon never gives a session your whole home folder, or any folder that contains it, even if the workspace file lists it.
+
+### The settings file
+
+`axon.settings.json` is optional. Without it, a project uses the defaults.
+
+```json
+{
+  "sessionEnabled": false
+}
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `sessionEnabled` | `true` | whether Axon keeps a session running for the project. `axon on` and `axon off` change this for you |
+
+If Axon can't read the file, or finds a setting it doesn't know, it says so and leaves a running session alone. It doesn't start a new one until the file is fixed.
+
+## The manager
+
+The manager is an optional session for managing Axon by chatting, for example from your phone: "what's running?", "turn off site", "add a project for this folder". Turn it on with `axon manager on`. It shows up as `[axon:<your computer>] manager`.
+
+- It runs in `~/.axon/manager/`, has no code folders, and is told to leave project work to the project's own session. That's an instruction, not a lock.
+- It can list projects and turn them on or off by itself. It needs your OK to add or remove a project, or to add a folder.
+- Axon writes the files in its folder and replaces them on every update.
+- `manager` can't be used as a project name.
+
+Its setting is in `~/.axon/axon.settings.json`, which holds settings that aren't about one project:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `managerSessionEnabled` | `false` | whether Axon keeps the manager session running. `axon manager on` and `axon manager off` change this for you |
 
 ## Claude Code plugin
 
@@ -163,6 +196,7 @@ skills/
     SKILL.md         creates a new project in ~/.axon
 templates/
   project-CLAUDE.md  the CLAUDE.md that `axon new` writes into each project
+  manager-CLAUDE.md  the CLAUDE.md for the manager session
 src/
   main.rs            reads the command and runs it
   paths.rs           every file and folder outside the repo that Axon touches
@@ -172,6 +206,7 @@ src/
   add_folder.rs      `axon add-folder`
   switch.rs          `axon off` and `axon on`
   remove.rs          `axon remove`
+  manager.rs         `axon manager`
   install.rs         `axon install`
   update.rs          `axon update`
   command.rs         runs other programs, like `cargo` and `systemctl`

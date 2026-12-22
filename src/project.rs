@@ -1,11 +1,15 @@
+use crate::json_file;
 use crate::paths::Paths;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const WORKSPACE_FILE: &str = "axon.code-workspace";
-/// A project with this file in its folder is turned off.
-pub const OFF_FILE: &str = "axon.off";
+/// Axon's settings, for one project or for all of Axon. The file is optional.
+pub const SETTINGS_FILE: &str = "axon.settings.json";
+/// The manager's folder and session name. See `manager.rs`.
+pub const MANAGER: &str = "manager";
 
 /// One folder in `~/.axon`. Its Claude session runs in `dir` and works in
 /// `code_dirs`.
@@ -15,8 +19,48 @@ pub struct Project {
     pub dir: PathBuf,
     /// Every workspace folder outside `~/.axon`, in workspace order.
     pub code_dirs: Vec<PathBuf>,
-    /// Turned off with `axon off`, so it gets no session.
-    pub off: bool,
+}
+
+/// What a project's `axon.settings.json` can hold. Anything else in it is an
+/// error, so a misspelled setting gets noticed.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Settings {
+    /// Whether Axon keeps a session running for the project.
+    pub session_enabled: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            session_enabled: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Reads a project's settings, or the defaults if it has no file.
+    pub fn read(dir: &Path) -> Result<Self, String> {
+        read_settings(&dir.join(SETTINGS_FILE))
+    }
+}
+
+/// What `~/.axon/axon.settings.json` can hold.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct GlobalSettings {
+    /// Whether Axon keeps the manager session running.
+    pub manager_session_enabled: bool,
+}
+
+impl GlobalSettings {
+    pub fn read(paths: &Paths) -> Result<Self, String> {
+        read_settings(&paths.global_settings())
+    }
+}
+
+fn read_settings<T: DeserializeOwned>(file: &Path) -> Result<T, String> {
+    serde_json::from_value(json_file::read(file)?).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 #[derive(Deserialize)]
@@ -29,9 +73,17 @@ struct Folder {
     path: PathBuf,
 }
 
+/// Whether `dir` is the manager's folder, and not a project with the same name.
+fn is_manager(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|name| name == MANAGER) && !dir.join(WORKSPACE_FILE).exists()
+}
+
 /// The folder of an existing project. It works for a project with a broken
 /// workspace file too, so that can still be removed.
 pub fn find_dir(paths: &Paths, name: &str) -> Result<PathBuf, String> {
+    if is_manager(&paths.axon_dir.join(name)) {
+        return Err("the manager isn't a normal project. Use `axon manager on` or `off`".into());
+    }
     // One plain folder name, so `..` or `../site` can't reach outside ~/.axon.
     let is_plain = Path::new(name).file_name() == Some(name.as_ref());
     let dir = paths.axon_dir.join(name);
@@ -81,8 +133,11 @@ fn real_path(path: &Path) -> PathBuf {
 
 /// What's in `~/.axon` right now.
 pub struct Found {
-    /// Sorted by name.
+    /// Sorted by name, then the manager if it's on.
     pub projects: Vec<Project>,
+    /// Names of the projects that shouldn't have a session, including any whose
+    /// workspace file can't be read.
+    pub turned_off: Vec<String>,
     /// Each project or folder that was left out or is missing, and why.
     pub problems: Vec<String>,
 }
@@ -95,19 +150,53 @@ pub fn load_all(paths: &Paths) -> Result<Found, String> {
 
     let mut dirs: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && !is_manager(path))
         .collect();
     dirs.sort();
 
     let mut projects = Vec::new();
     let mut problems = Vec::new();
+    let mut turned_off = Vec::new();
     for dir in dirs {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        match Settings::read(&dir) {
+            Ok(settings) if settings.session_enabled => {}
+            Ok(_) => turned_off.push(name.into_owned()),
+            Err(e) => {
+                problems.push(format!("skipped {name}: {e}"));
+                continue;
+            }
+        }
         match load(paths, &dir, &mut problems) {
             Ok(project) => projects.push(project),
             Err(e) => problems.push(format!("skipped {e}")),
         }
     }
-    Ok(Found { projects, problems })
+
+    let manager_dir = paths.manager_dir();
+    match GlobalSettings::read(paths) {
+        Ok(settings) if !settings.manager_session_enabled => {
+            // Don't switch off a project that has the same name.
+            if is_manager(&manager_dir) {
+                turned_off.push(MANAGER.into());
+            }
+        }
+        Ok(_) if is_manager(&manager_dir) && manager_dir.is_dir() => projects.push(Project {
+            name: MANAGER.into(),
+            dir: manager_dir,
+            code_dirs: Vec::new(),
+        }),
+        Ok(_) => problems.push(format!(
+            "{} isn't set up for the manager. Run `axon manager on`",
+            manager_dir.display()
+        )),
+        Err(e) => problems.push(e),
+    }
+    Ok(Found {
+        projects,
+        turned_off,
+        problems,
+    })
 }
 
 /// Adds any missing code folder to `problems`, but keeps it in the list, since
@@ -159,7 +248,6 @@ fn load(paths: &Paths, dir: &Path, problems: &mut Vec<String>) -> Result<Project
         name,
         dir: dir.to_path_buf(),
         code_dirs,
-        off: dir.join(OFF_FILE).exists(),
     })
 }
 

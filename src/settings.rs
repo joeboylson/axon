@@ -6,15 +6,19 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The rules `axon install` adds, as (list in `permissions`, rule). Sessions can
-/// edit ~/.axon without asking, except workspace files, which decide what a
-/// session can access. Commands that change those, or delete a project, need the
+/// edit ~/.axon without asking, except the files that decide what a session
+/// can do. Commands that change those, or delete a project, need the
 /// user's OK.
-pub const AXON_RULES: [(&str, &str); 5] = [
+pub const AXON_RULES: [(&str, &str); 9] = [
     ("allow", "Edit(~/.axon/**)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
+    ("deny", "Edit(~/.axon/*/axon.settings.json)"),
+    ("deny", "Edit(~/.axon/axon.settings.json)"),
+    ("deny", "Edit(~/.axon/manager/**)"),
     ("ask", "Bash(axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
     ("ask", "Bash(axon remove *)"),
+    ("ask", "Bash(axon manager *)"),
 ];
 
 /// Sets `permissions.additionalDirectories` in the project's
@@ -88,14 +92,20 @@ mod tests {
         );
         assert_eq!(
             value["permissions"]["deny"],
-            serde_json::json!(["Edit(~/.axon/*/axon.code-workspace)"])
+            serde_json::json!([
+                "Edit(~/.axon/*/axon.code-workspace)",
+                "Edit(~/.axon/*/axon.settings.json)",
+                "Edit(~/.axon/axon.settings.json)",
+                "Edit(~/.axon/manager/**)"
+            ])
         );
         assert_eq!(
             value["permissions"]["ask"],
             serde_json::json!([
                 "Bash(axon add-folder *)",
                 "Bash(axon new *)",
-                "Bash(axon remove *)"
+                "Bash(axon remove *)",
+                "Bash(axon manager *)"
             ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");

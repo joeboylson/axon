@@ -2,7 +2,9 @@
 //! Safe to run again, and `axon update` does so after every update.
 
 use crate::command;
+use crate::manager;
 use crate::paths::Paths;
+use crate::project::GlobalSettings;
 use crate::prompt::confirm;
 use crate::service;
 use crate::settings;
@@ -35,6 +37,10 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         Err(e) => println!("✘ couldn't set up the axon plugin, carrying on without it: {e}"),
     }
 
+    if let Err(e) = manager::refresh(paths) {
+        println!("✘ couldn't update the manager, carrying on without it: {e}");
+    }
+
     println!();
     if service::is_enabled() {
         // Restarting comes last: when a session runs `axon update`, it stops
@@ -57,6 +63,14 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         }
     } else {
         println!("Skipped. Run `axon` in a terminal to start your sessions.");
+    }
+
+    if GlobalSettings::read(paths).is_ok_and(|settings| !settings.manager_session_enabled)
+        && confirm(
+            "Keep a manager session running, so you can manage Axon by chatting with Claude?",
+        )
+    {
+        manager::on(paths)?;
     }
 
     println!("\nAdd projects with `axon new <name> <folder>...`.");

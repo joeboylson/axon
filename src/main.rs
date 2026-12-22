@@ -2,6 +2,7 @@ mod add_folder;
 mod command;
 mod install;
 mod json_file;
+mod manager;
 mod new;
 mod paths;
 mod project;
@@ -27,6 +28,7 @@ const USAGE: &str = "usage: axon [command]
   axon off <name>                stop a project's session and keep it off
   axon on <name>                 turn a project back on
   axon remove <name>             delete a project's folder in ~/.axon, after asking
+  axon manager on|off            keep a session running for managing Axon by chatting with Claude
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
   axon update                    get the newest Axon from GitHub";
 
@@ -55,6 +57,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["off", name] => switch::off(&paths, name),
         ["on", name] => switch::on(&paths, name),
         ["remove", name] => remove::run(&paths, name),
+        ["manager", "on"] => manager::on(&paths),
+        ["manager", "off"] => manager::off(&paths),
         ["install"] => install::run(&paths),
         ["update"] => update::run(),
         _ => Err(USAGE.into()),
@@ -85,8 +89,14 @@ fn list(paths: &Paths) -> Result<(), String> {
         eprintln!("{problem}");
     }
     for p in &found.projects {
-        let off = if p.off { "  [off]" } else { "" };
-        println!("{}  ({}){off}", p.name, p.dir.display());
+        let state = if supervisor::is_running(paths, &p.dir) {
+            "running"
+        } else if found.turned_off.contains(&p.name) {
+            "off"
+        } else {
+            "not running"
+        };
+        println!("{}  ({})  [{state}]", p.name, p.dir.display());
         for dir in &p.code_dirs {
             println!("  {}", dir.display());
         }

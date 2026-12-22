@@ -63,6 +63,22 @@ fn session_name(machine: &str, project: &str) -> String {
     }
 }
 
+/// Whether a session's program is running in `dir`, whichever program started
+/// it. It may still be offline.
+pub fn is_running(paths: &Paths, dir: &Path) -> bool {
+    let (Ok(dir), Ok(processes)) = (fs::canonicalize(dir), fs::read_dir(paths.processes())) else {
+        return false;
+    };
+    processes
+        .flatten()
+        .map(|entry| entry.path())
+        .any(|process| {
+            fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == dir)
+                && fs::read(process.join("cmdline"))
+                    .is_ok_and(|args| args.split(|b| *b == 0).any(|arg| arg == b"remote-control"))
+        })
+}
+
 /// Makes sure only one Axon runs at a time, since two would start every session
 /// twice. The lock lasts until the returned file is closed.
 pub fn lock(paths: &Paths) -> Result<File, String> {
@@ -93,8 +109,13 @@ pub fn run(paths: &Paths) -> ! {
 impl Supervisor {
     /// Matches the sessions to the projects found in `~/.axon`.
     fn update(&mut self, found: Result<Found, String>) {
-        let Found { projects, problems } = found.unwrap_or_else(|e| Found {
+        let Found {
+            projects,
+            turned_off,
+            problems,
+        } = found.unwrap_or_else(|e| Found {
             projects: Vec::new(),
+            turned_off: Vec::new(),
             problems: vec![e],
         });
         for problem in &problems {
@@ -113,12 +134,9 @@ impl Supervisor {
                 Ok(id) => session.folder.is_some_and(|started_in| started_in != id),
                 Err(e) => e.kind() == ErrorKind::NotFound,
             };
-            // Look for the file itself, so turning a project off works even when
-            // its workspace file can't be read.
-            let off = dir.join(project::OFF_FILE).exists();
             if removed {
                 session.stop("project removed");
-            } else if off {
+            } else if turned_off.contains(&session.project.name) {
                 session.stop("turned off");
             }
         }
@@ -132,7 +150,7 @@ impl Supervisor {
                 // The code folders may have changed. The next start uses them.
                 Some(session) => session.project = project,
                 // Turned back on, it's added again like a new project.
-                None if project.off => {}
+                None if turned_off.contains(&project.name) => {}
                 None => self.sessions.push(Session::new(project)),
             }
         }
@@ -345,10 +363,10 @@ mod tests {
 
         // One that's off gets no session, and turning it on adds it again.
         supervisor.sessions.clear();
-        let off = two.join(project::OFF_FILE);
+        let off = two.join(project::SETTINGS_FILE);
         fs::remove_dir_all(axon_dir.join("old")).unwrap();
         supervisor.update(project::load_all(&paths));
-        fs::write(&off, "").unwrap();
+        fs::write(&off, r#"{"sessionEnabled": false}"#).unwrap();
         let workspace = two.join(project::WORKSPACE_FILE);
         let text = fs::read_to_string(&workspace).unwrap();
         fs::write(&workspace, "{").unwrap();
@@ -366,6 +384,35 @@ mod tests {
     }
 
     #[test]
+    fn is_running_finds_a_session_by_its_folder() {
+        let home = std::env::temp_dir().join(format!("axon-running-test-{}", std::process::id()));
+        let paths = Paths::new(home.clone());
+        let (one, two) = (home.join("one"), home.join("two"));
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        let start = |dir: &Path, arg: &str| {
+            Command::new("sh")
+                .args(["-c", "read line", "sh", arg])
+                .current_dir(dir)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+
+        let mut session = start(&one, "remote-control");
+        let mut other = start(&two, "something-else");
+        assert!(is_running(&paths, &one));
+        assert!(!is_running(&paths, &two));
+
+        for child in [&mut session, &mut other] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(!is_running(&paths, &one));
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn session_name_shows_the_machine() {
         assert_eq!(session_name("laptop\n", "site"), "[axon:laptop] site");
         assert_eq!(session_name("", "site"), "[axon] site");
@@ -377,7 +424,6 @@ mod tests {
             name: "site".into(),
             dir: "/nowhere".into(),
             code_dirs: Vec::new(),
-            off: false,
         });
         session.stopped("test");
         assert!(session.next_start > Instant::now());

@@ -15,11 +15,12 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Restart sessions with plain `claude remote-control`, never `--continue`.** The plain command brings back every session a project had. `--continue` brings back only the first, and reopens it if it was archived.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.
-- **A project with an `axon.off` file is turned off.** `axon off` and `axon on` add and delete it.
+- **Settings for one project go in `~/.axon/<name>/axon.settings.json`.** The file is optional, and `Settings` in `project.rs` lists what it can hold. Settings for all of Axon go in `~/.axon/axon.settings.json` (`GlobalSettings`). Name settings so `true` means it runs, like `sessionEnabled`. If it can't be read, Axon says so and leaves the session as it is.
 - **`axon remove` deletes only `~/.axon/<name>`, and always asks first.** It never touches code folders.
-- **Claude can't edit workspace files.** They decide what a session can access, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
+- **The manager session runs in `~/.axon/manager/`, not in `~/.axon`.** Claude also reads `CLAUDE.md` files from parent folders, so one in `~/.axon` would reach every project. When you change a command, update `templates/manager-CLAUDE.md`.
+- **Claude can't edit workspace files or `axon.settings.json`.** They decide what a session can do, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
 - **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start and keeps every other setting.
-- **Axon only touches trust in `~/.claude.json` from `axon new`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
+- **Axon only touches trust in `~/.claude.json` from `axon new` and `axon manager on`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
 - **`axon install` and `axon update` get everything from GitHub.** The address is `repository` in `Cargo.toml`. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
 - **Axon is its own first project**, at `~/.axon/axon/`.
 

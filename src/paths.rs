@@ -18,6 +18,21 @@ impl Paths {
         Ok(Self::new(home.into()))
     }
 
+    /// Axon's settings that aren't about one project.
+    pub fn global_settings(&self) -> PathBuf {
+        self.axon_dir.join(crate::project::SETTINGS_FILE)
+    }
+
+    /// Where the manager session runs.
+    pub fn manager_dir(&self) -> PathBuf {
+        self.axon_dir.join(crate::project::MANAGER)
+    }
+
+    /// Where Linux lists every running program.
+    pub fn processes(&self) -> PathBuf {
+        "/proc".into()
+    }
+
     /// Where Linux keeps this computer's name.
     pub fn machine_name(&self) -> PathBuf {
         "/proc/sys/kernel/hostname".into()

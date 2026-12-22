@@ -1,7 +1,7 @@
 //! `axon new`: creates a project folder, then offers to mark it trusted.
 
 use crate::paths::Paths;
-use crate::project::{WORKSPACE_FILE, check_code_folders};
+use crate::project::{MANAGER, WORKSPACE_FILE, check_code_folders};
 use crate::prompt::confirm;
 use crate::trust;
 use serde_json::json;
@@ -20,6 +20,9 @@ pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
 /// Returns the new project folder.
 fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String> {
     check_name(name)?;
+    if name == MANAGER {
+        return Err("Axon keeps that name for its manager session, so pick another".into());
+    }
     let code_dirs = check_code_folders(paths, folders)?;
 
     let dir = paths.axon_dir.join(name);
@@ -49,7 +52,7 @@ fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String
 
 /// Shows the one change it would make to `~/.claude.json`, and makes it only
 /// if the user says yes.
-fn offer_trust(claude_json: &Path, dir: &Path) -> Result<(), String> {
+pub fn offer_trust(claude_json: &Path, dir: &Path) -> Result<(), String> {
     let by_hand = format!(
         "run `claude` once in {} and accept the trust prompt",
         dir.display()
