@@ -18,6 +18,11 @@ impl Paths {
         Ok(Self::new(home.into()))
     }
 
+    /// Where Linux keeps this computer's name.
+    pub fn machine_name(&self) -> PathBuf {
+        "/proc/sys/kernel/hostname".into()
+    }
+
     /// Claude Code's own state file. It records which folders are trusted.
     pub fn claude_json(&self) -> PathBuf {
         self.home.join(".claude.json")

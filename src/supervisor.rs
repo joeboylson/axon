@@ -58,15 +58,25 @@ fn folder_id(dir: &Path) -> std::io::Result<FolderId> {
     fs::metadata(dir).map(|meta| (meta.dev(), meta.ino()))
 }
 
+/// The name shown in Claude, such as `[axon:laptop] site`. It tells Axon's
+/// sessions apart from others, and from Axon on other computers.
+fn session_name(machine: &str, project: &str) -> String {
+    match machine.trim() {
+        "" => format!("[axon] {project}"),
+        machine => format!("[axon:{machine}] {project}"),
+    }
+}
+
 /// Keeps one `claude remote-control` session running per project, and picks up
 /// projects as they're added to or removed from `~/.axon`. Never returns.
 pub fn run(paths: &Paths) -> ! {
     let claude_json = paths.claude_json();
+    let machine = fs::read_to_string(paths.machine_name()).unwrap_or_default();
     let mut supervisor = Supervisor::default();
     loop {
         supervisor.update(project::load_all(paths));
         for session in &mut supervisor.sessions {
-            session.check(&claude_json);
+            session.check(&claude_json, &machine);
         }
         supervisor.sessions.retain(|s| !s.is_finished());
         thread::sleep(CHECK_EVERY);
@@ -149,14 +159,14 @@ impl Session {
         self.stop_by.is_some() && self.child.is_none()
     }
 
-    fn check(&mut self, claude_json: &Path) {
+    fn check(&mut self, claude_json: &Path, machine: &str) {
         match &mut self.child {
             None => {
                 if self.stop_by.is_none()
                     && Instant::now() >= self.next_start
                     && self.is_trusted(claude_json)
                 {
-                    self.start();
+                    self.start(machine);
                 }
             }
             Some(child) => match child.try_wait() {
@@ -194,7 +204,7 @@ impl Session {
         trusted
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, machine: &str) {
         match folder_id(&self.project.dir) {
             Ok(id) => self.folder = Some(id),
             Err(e) => return self.failed(&format!("can't open its folder: {e}")),
@@ -213,7 +223,8 @@ impl Session {
 
         let mut command = Command::new("claude");
         command
-            .args(["remote-control", "--name", &self.project.name])
+            .args(["remote-control", "--name"])
+            .arg(session_name(machine, &self.project.name))
             .current_dir(&self.project.dir)
             .stdin(Stdio::null())
             .stdout(log)
@@ -330,6 +341,12 @@ mod tests {
         assert!(supervisor.sessions[0].stop_by.is_some());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn session_name_shows_the_machine() {
+        assert_eq!(session_name("laptop\n", "site"), "[axon:laptop] site");
+        assert_eq!(session_name("", "site"), "[axon] site");
     }
 
     #[test]

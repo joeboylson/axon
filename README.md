@@ -81,7 +81,7 @@ Each project is a folder inside `~/.axon`:
     CLAUDE.md
 ```
 
-- **The folder name is the project name**, and Axon gives the Claude session the same name.
+- **The folder name is the project name**, and Axon names the Claude session after it and your computer, like `[axon:laptop] site`.
 - **Every project folder has an `axon.code-workspace` file.** It is a normal VS Code workspace file, so you can open the project in VS Code too.
 - **The session starts in this folder**, not in the code folders. Its `CLAUDE.md` tells Claude to do the work in the code folders.
 - **Axon writes `.claude/settings.json`** in this folder before each start. It sets `permissions.additionalDirectories` to the code folders so Claude can work in them, and leaves every other setting alone.

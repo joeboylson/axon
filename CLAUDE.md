@@ -6,7 +6,7 @@ A small Rust program that keeps one `claude remote-control` session running for 
 
 - **No outside apps.** Don't use tmux, screen, or anything else that has to be installed. Use only the Rust standard library plus small crates.
 - **Projects live in `~/.axon/<name>/`.** Only look there. Don't search the disk for workspace files.
-- **The folder name is the session name.**
+- **The folder name is the project name.** The session is named `[axon:<machine>] <project>`.
 - **Every project has an `axon.code-workspace` file**, always with that name.
 - **Workspace files can contain comments**, so read them with the `json5` crate, not `serde_json`.
 - **Every path in a workspace file is a full path.**
