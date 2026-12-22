@@ -12,7 +12,8 @@ impl TestDir {
     pub fn new(name: &str) -> Self {
         let dir = env::temp_dir().join(format!("axon-{name}-test-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();
-        TestDir(dir)
+        // On a Mac, the temporary folder is behind a link.
+        TestDir(fs::canonicalize(dir).unwrap())
     }
 }
 
