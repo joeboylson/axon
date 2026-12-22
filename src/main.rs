@@ -1,4 +1,6 @@
 mod add_folder;
+mod command;
+mod install;
 mod json_file;
 mod new;
 mod paths;
@@ -6,9 +8,9 @@ mod project;
 mod prompt;
 mod service;
 mod settings;
-mod setup;
 mod supervisor;
 mod trust;
+mod update;
 
 use paths::Paths;
 use std::process::ExitCode;
@@ -20,7 +22,8 @@ const USAGE: &str = "usage: axon [command]
   axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
   axon add-folder <name> <folder>...
                                  give a project more code folders
-  axon setup                     one-time setup: create ~/.axon, set Claude's rules for it, install the plugin";
+  axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
+  axon update                    get the newest Axon from GitHub";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -44,7 +47,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["list"] => list(&paths),
         ["new", name, folders @ ..] => new::run(&paths, name, folders),
         ["add-folder", name, folders @ ..] => add_folder::run(&paths, name, folders),
-        ["setup"] => setup::run(&paths),
+        ["install"] => install::run(&paths),
+        ["update"] => update::run(),
         _ => Err(USAGE.into()),
     }
 }

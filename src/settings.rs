@@ -5,7 +5,7 @@ use crate::project::Project;
 use serde_json::Value;
 use std::path::Path;
 
-/// The rules `axon setup` adds, as (list in `permissions`, rule). Sessions can
+/// The rules `axon install` adds, as (list in `permissions`, rule). Sessions can
 /// edit ~/.axon without asking, except workspace files, which decide what a
 /// session can access. The commands that change those need the user's OK.
 pub const AXON_RULES: [(&str, &str); 4] = [

@@ -3,11 +3,21 @@
 //! the user logs in. "Linger" also starts it when the computer boots, before
 //! anyone logs in.
 
+use crate::command::run;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 pub const NAME: &str = "axon.service";
+
+/// Whether the user has Axon set to run in the background. It isn't if they
+/// turned it off, even though the service file is still there.
+pub fn is_enabled() -> bool {
+    Command::new("systemctl")
+        .args(["--user", "is-enabled", "--quiet", NAME])
+        .status()
+        .is_ok_and(|status| status.success())
+}
 
 /// Writes the service file and starts Axon in the background. Safe to run
 /// again: it rewrites the file and restarts Axon so changes take effect.
@@ -46,16 +56,4 @@ WantedBy=default.target
 /// Lets the user's services start when the computer boots, before login.
 pub fn start_at_boot() -> Result<(), String> {
     run(&["loginctl", "enable-linger"])
-}
-
-fn run(command: &[&str]) -> Result<(), String> {
-    let status = Command::new(command[0])
-        .args(&command[1..])
-        .status()
-        .map_err(|e| format!("can't run {}: {e}", command[0]))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("`{}` failed ({status})", command.join(" ")))
-    }
 }

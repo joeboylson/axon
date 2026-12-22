@@ -14,9 +14,10 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **The session starts in `~/.axon/<name>`**, not in a code folder. Every workspace folder outside `~/.axon` is a code folder, and there can be more than one.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.
-- **Claude can't edit workspace files.** They decide what a session can access, so `axon setup` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
+- **Claude can't edit workspace files.** They decide what a session can access, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
 - **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start and keeps every other setting.
 - **Axon only touches trust in `~/.claude.json` from `axon new`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
+- **`axon install` and `axon update` get everything from GitHub.** The address is `repository` in `Cargo.toml`. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
 - **Axon is its own first project**, at `~/.axon/axon/`.
 
 ## Plugin

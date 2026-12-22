@@ -8,28 +8,38 @@ Axon is a single Rust program and needs no other apps.
 
 ## Install
 
+You need Linux, [Rust](https://rustup.rs) 1.89 or newer, and Claude Code. You don't need to clone this repo.
+
 ```
-cargo install --path ~/@/1_Projects/axon
-axon setup
+cargo install --locked --git https://github.com/joeboylson/axon
+axon install
 ```
 
-`axon setup` is safe to run again. It:
+`axon install` is safe to run again. It:
 
 1. creates `~/.axon`
 2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace`, because that file decides which folders a session can access. Claude has to ask before running `axon new` or `axon add-folder`
-3. installs the Claude Code plugin from this repo
+3. installs the Claude Code plugin from GitHub, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
 5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
+
+If Axon already runs in the background, it skips both questions and restarts it instead.
 
 While it runs in the background:
 
 ```
 journalctl --user -u axon -f        see what Axon is doing
-systemctl --user restart axon       restart it, for example after an update
+systemctl --user restart axon       restart it and every session
 systemctl --user stop axon          stop it and every session
 ```
 
-After `cargo install` puts a new version in place, run `axon setup` again or `systemctl --user restart axon` so the background copy uses it.
+## Update
+
+```
+axon update
+```
+
+This gets the newest version from GitHub, then runs the new version's `axon install`. If Axon runs in the background, that briefly disconnects your sessions while it restarts. If there's nothing new, it changes nothing. If an update gets interrupted, run `axon install` to finish it.
 
 ## Running it
 
@@ -39,7 +49,8 @@ axon list                      show each project and the code folders its sessio
 axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
 axon add-folder <name> <folder>...
                                give a project more code folders
-axon setup                     one-time setup
+axon install                   set up everything Axon needs, safe to run again
+axon update                    get the newest version from GitHub
 ```
 
 If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running.
@@ -98,7 +109,18 @@ Each project is a folder inside `~/.axon`:
 
 ## Claude Code plugin
 
-This repo is also a Claude Code plugin, and `axon setup` installs it. Its skill creates new projects by running `axon new`. Start it with `/axon:new-project`, or ask for a "new axon project".
+This repo is also a Claude Code plugin, and `axon install` installs it. Its skill creates new projects by running `axon new`. Start it with `/axon:new-project`, or ask for a "new axon project".
+
+## Working on Axon
+
+From a clone of this repo:
+
+```
+claude plugin marketplace add "$PWD"     use the plugin from this folder; do this before the first `axon install`
+cargo install --path . && axon install   run your local version
+```
+
+`axon update` replaces your local version with the one on GitHub.
 
 ## Repo layout
 
@@ -118,7 +140,9 @@ src/
   supervisor.rs      `axon`: keeps the sessions matched to ~/.axon and restarts any that stop
   new.rs             `axon new`
   add_folder.rs      `axon add-folder`
-  setup.rs           `axon setup`
+  install.rs         `axon install`
+  update.rs          `axon update`
+  command.rs         runs other programs, like `cargo` and `systemctl`
   service.rs         runs Axon in the background with systemd
   prompt.rs          yes/no questions
   settings.rs        the Claude settings Axon manages
