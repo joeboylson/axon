@@ -46,7 +46,27 @@ const USAGE: &str = "usage: axon [command]
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
   axon update                    get the newest Axon from GitHub";
 
+/// Stops quietly when whatever reads the output has had enough, as with
+/// `axon list | head -1`. Rust treats that as a crash.
+fn stop_quietly_on_closed_output() {
+    let show_crash = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |crash| {
+        let is_closed_output = crash
+            .payload()
+            .downcast_ref::<String>()
+            .is_some_and(|text| {
+                text.starts_with("failed printing to stdout") && text.contains("Broken pipe")
+            });
+        if is_closed_output {
+            // What a shell reports for a program that stopped for this reason.
+            std::process::exit(141);
+        }
+        show_crash(crash);
+    }));
+}
+
 fn main() -> ExitCode {
+    stop_quietly_on_closed_output();
     match run(std::env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
