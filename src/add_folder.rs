@@ -3,10 +3,9 @@
 
 use crate::json_file;
 use crate::paths::Paths;
-use crate::project::{WORKSPACE_FILE, check_code_folders};
+use crate::project::{WORKSPACE_FILE, check_code_folders, find_dir};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 
 pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
     let added = add(paths, name, folders)?;
@@ -24,11 +23,7 @@ pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
 
 /// Returns the folders it added, leaving out any the project already had.
 fn add(paths: &Paths, name: &str, folders: &[&str]) -> Result<Vec<String>, String> {
-    // One plain folder name, so `../site` can't reach outside ~/.axon.
-    if Path::new(name).file_name() != Some(name.as_ref()) {
-        return Err(format!("\"{name}\" isn't a project name"));
-    }
-    let dir = paths.axon_dir.join(name);
+    let dir = find_dir(paths, name)?;
     let file = dir.join(WORKSPACE_FILE);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     // Saving would drop any comments, so leave a file that has them alone.

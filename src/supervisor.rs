@@ -18,7 +18,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const QUICK_EXIT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(300);
-/// How long a removed project's session gets to shut down before it's forced.
+/// How long a session gets to shut down before it's forced.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// Every session Axon looks after, matched to the folders in `~/.axon`.
@@ -41,7 +41,8 @@ struct Session {
     failures: u32,
     /// Already said that this project is waiting to be trusted.
     waiting_for_trust: bool,
-    /// Set once the project is removed: when to force its session to stop.
+    /// Set once the project is removed or turned off: when to force its session
+    /// to stop.
     stop_by: Option<Instant>,
 }
 
@@ -107,23 +108,31 @@ impl Supervisor {
         // that can't be read may just be in the middle of an edit, so leave it
         // running. A replaced project is added again once its old session ends.
         for session in &mut self.sessions {
-            let removed = match folder_id(&session.project.dir) {
+            let dir = &session.project.dir;
+            let removed = match folder_id(dir) {
                 Ok(id) => session.folder.is_some_and(|started_in| started_in != id),
                 Err(e) => e.kind() == ErrorKind::NotFound,
             };
+            // Look for the file itself, so turning a project off works even when
+            // its workspace file can't be read.
+            let off = dir.join(project::OFF_FILE).exists();
             if removed {
-                session.stop();
+                session.stop("project removed");
+            } else if off {
+                session.stop("turned off");
             }
         }
 
         for project in projects {
-            match self
+            let session = self
                 .sessions
                 .iter_mut()
-                .find(|s| s.project.name == project.name)
-            {
+                .find(|s| s.project.name == project.name);
+            match session {
                 // The code folders may have changed. The next start uses them.
                 Some(session) => session.project = project,
+                // Turned back on, it's added again like a new project.
+                None if project.off => {}
                 None => self.sessions.push(Session::new(project)),
             }
         }
@@ -145,13 +154,13 @@ impl Session {
         }
     }
 
-    /// Asks the session to shut down, because its project was removed.
-    fn stop(&mut self) {
+    /// Asks the session to shut down for good.
+    fn stop(&mut self, reason: &str) {
         if self.stop_by.is_some() {
             return;
         }
         self.stop_by = Some(Instant::now() + STOP_WAIT);
-        self.say("project removed, stopping its session");
+        self.say(&format!("{reason}, stopping its session"));
         if let Some(child) = &self.child {
             // Rust can only force a program to stop. `kill` asks it to, which
             // lets Claude disconnect cleanly. If this fails, STOP_WAIT covers it.
@@ -159,7 +168,7 @@ impl Session {
         }
     }
 
-    /// Whether the project was removed and its session is gone.
+    /// Whether the session was told to stop, and has.
     fn is_finished(&self) -> bool {
         self.stop_by.is_some() && self.child.is_none()
     }
@@ -334,6 +343,25 @@ mod tests {
         supervisor.update(project::load_all(&paths));
         assert!(supervisor.sessions[0].stop_by.is_some());
 
+        // One that's off gets no session, and turning it on adds it again.
+        supervisor.sessions.clear();
+        let off = two.join(project::OFF_FILE);
+        fs::remove_dir_all(axon_dir.join("old")).unwrap();
+        supervisor.update(project::load_all(&paths));
+        fs::write(&off, "").unwrap();
+        let workspace = two.join(project::WORKSPACE_FILE);
+        let text = fs::read_to_string(&workspace).unwrap();
+        fs::write(&workspace, "{").unwrap();
+        supervisor.update(project::load_all(&paths));
+        fs::write(&workspace, text).unwrap();
+        assert!(supervisor.sessions[0].stop_by.is_some());
+        supervisor.sessions.retain(|s| !s.is_finished());
+        supervisor.update(project::load_all(&paths));
+        assert!(supervisor.sessions.is_empty());
+        fs::remove_file(&off).unwrap();
+        supervisor.update(project::load_all(&paths));
+        assert_eq!(names(&supervisor), ["two"]);
+
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -349,6 +377,7 @@ mod tests {
             name: "site".into(),
             dir: "/nowhere".into(),
             code_dirs: Vec::new(),
+            off: false,
         });
         session.stopped("test");
         assert!(session.next_start > Instant::now());

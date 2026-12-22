@@ -6,9 +6,11 @@ mod new;
 mod paths;
 mod project;
 mod prompt;
+mod remove;
 mod service;
 mod settings;
 mod supervisor;
+mod switch;
 mod trust;
 mod update;
 
@@ -22,6 +24,9 @@ const USAGE: &str = "usage: axon [command]
   axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
   axon add-folder <name> <folder>...
                                  give a project more code folders
+  axon off <name>                stop a project's session and keep it off
+  axon on <name>                 turn a project back on
+  axon remove <name>             delete a project's folder in ~/.axon, after asking
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
   axon update                    get the newest Axon from GitHub";
 
@@ -47,6 +52,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["list"] => list(&paths),
         ["new", name, folders @ ..] => new::run(&paths, name, folders),
         ["add-folder", name, folders @ ..] => add_folder::run(&paths, name, folders),
+        ["off", name] => switch::off(&paths, name),
+        ["on", name] => switch::on(&paths, name),
+        ["remove", name] => remove::run(&paths, name),
         ["install"] => install::run(&paths),
         ["update"] => update::run(),
         _ => Err(USAGE.into()),
@@ -77,7 +85,8 @@ fn list(paths: &Paths) -> Result<(), String> {
         eprintln!("{problem}");
     }
     for p in &found.projects {
-        println!("{}  ({})", p.name, p.dir.display());
+        let off = if p.off { "  [off]" } else { "" };
+        println!("{}  ({}){off}", p.name, p.dir.display());
         for dir in &p.code_dirs {
             println!("  {}", dir.display());
         }

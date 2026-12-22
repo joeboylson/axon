@@ -7,12 +7,14 @@ use std::path::Path;
 
 /// The rules `axon install` adds, as (list in `permissions`, rule). Sessions can
 /// edit ~/.axon without asking, except workspace files, which decide what a
-/// session can access. The commands that change those need the user's OK.
-pub const AXON_RULES: [(&str, &str); 4] = [
+/// session can access. Commands that change those, or delete a project, need the
+/// user's OK.
+pub const AXON_RULES: [(&str, &str); 5] = [
     ("allow", "Edit(~/.axon/**)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
     ("ask", "Bash(axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
+    ("ask", "Bash(axon remove *)"),
 ];
 
 /// Sets `permissions.additionalDirectories` in the project's
@@ -90,7 +92,11 @@ mod tests {
         );
         assert_eq!(
             value["permissions"]["ask"],
-            serde_json::json!(["Bash(axon add-folder *)", "Bash(axon new *)"])
+            serde_json::json!([
+                "Bash(axon add-folder *)",
+                "Bash(axon new *)",
+                "Bash(axon remove *)"
+            ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");
         assert!(

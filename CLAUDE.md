@@ -15,6 +15,8 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Restart sessions with plain `claude remote-control`, never `--continue`.** The plain command brings back every session a project had. `--continue` brings back only the first, and reopens it if it was archived.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.
+- **A project with an `axon.off` file is turned off.** `axon off` and `axon on` add and delete it.
+- **`axon remove` deletes only `~/.axon/<name>`, and always asks first.** It never touches code folders.
 - **Claude can't edit workspace files.** They decide what a session can access, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
 - **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start and keeps every other setting.
 - **Axon only touches trust in `~/.claude.json` from `axon new`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.

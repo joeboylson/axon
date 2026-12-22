@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const WORKSPACE_FILE: &str = "axon.code-workspace";
+/// A project with this file in its folder is turned off.
+pub const OFF_FILE: &str = "axon.off";
 
 /// One folder in `~/.axon`. Its Claude session runs in `dir` and works in
 /// `code_dirs`.
@@ -13,6 +15,8 @@ pub struct Project {
     pub dir: PathBuf,
     /// Every workspace folder outside `~/.axon`, in workspace order.
     pub code_dirs: Vec<PathBuf>,
+    /// Turned off with `axon off`, so it gets no session.
+    pub off: bool,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +27,21 @@ struct Workspace {
 #[derive(Deserialize)]
 struct Folder {
     path: PathBuf,
+}
+
+/// The folder of an existing project. It works for a project with a broken
+/// workspace file too, so that can still be removed.
+pub fn find_dir(paths: &Paths, name: &str) -> Result<PathBuf, String> {
+    // One plain folder name, so `..` or `../site` can't reach outside ~/.axon.
+    let is_plain = Path::new(name).file_name() == Some(name.as_ref());
+    let dir = paths.axon_dir.join(name);
+    if is_plain && dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(format!(
+            "there's no project called \"{name}\". See them all with `axon list`"
+        ))
+    }
 }
 
 /// Turns each folder into a full path. Refuses one that isn't a folder or that
@@ -140,12 +159,30 @@ fn load(paths: &Paths, dir: &Path, problems: &mut Vec<String>) -> Result<Project
         name,
         dir: dir.to_path_buf(),
         code_dirs,
+        off: dir.join(OFF_FILE).exists(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_dir_stays_inside_axon_dir() {
+        let home = std::env::temp_dir().join(format!("axon-find-test-{}", std::process::id()));
+        let paths = Paths::new(home.clone());
+        fs::create_dir_all(paths.axon_dir.join("site")).unwrap();
+        fs::create_dir_all(home.join("code")).unwrap();
+
+        assert!(find_dir(&paths, "site").is_ok());
+        let code = home.join("code");
+        for name in ["", ".", "..", "../code", "site/", "site/..", "missing"] {
+            assert!(find_dir(&paths, name).is_err(), "allowed {name:?}");
+        }
+        assert!(find_dir(&paths, code.to_str().unwrap()).is_err());
+
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn load_leaves_out_the_home_folder_and_old_config_folders() {
