@@ -9,11 +9,10 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 const LONGEST_LINE: usize = 80;
 
-pub fn file(dir: &Path) -> PathBuf {
+fn file(dir: &Path) -> PathBuf {
     dir.join("journal.md")
 }
 
@@ -21,7 +20,12 @@ pub fn file(dir: &Path) -> PathBuf {
 pub fn add(paths: &Paths, text: &str) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE)
         .map_err(|_| "only a session started by Axon can add to a journal".to_string())?;
-    add_line(&find_dir(paths, &name)?, text)?;
+    let dir = find_dir(paths, &name)?;
+    add_line(&dir, text)?;
+    // Claude Code sets this for the commands it runs.
+    if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+        hook::mark_noted(&dir, &session)?;
+    }
     println!("✔ added to the {name} journal");
     Ok(())
 }
@@ -63,13 +67,6 @@ pub fn last_lines(dir: &Path, count: usize) -> Result<String, String> {
     Ok(lines[lines.len().saturating_sub(count)..].join("\n"))
 }
 
-/// How long ago the last line was added, if there is a journal.
-pub fn age(dir: &Path) -> Option<Duration> {
-    let changed = fs::metadata(file(dir)).ok()?.modified().ok()?;
-    // A clock that was set back counts as "just now".
-    Some(changed.elapsed().unwrap_or_default())
-}
-
 pub fn show(paths: &Paths, name: &str) -> Result<(), String> {
     let lines = last_lines(&find_dir(paths, name)?, 50)?;
     println!("{}", if lines.is_empty() { "(empty)" } else { &lines });
@@ -98,10 +95,7 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
             continue;
         }
         if supervisor::is_running(paths, &project.dir) {
-            hook::ask(
-                &project.dir,
-                "Add a line to the journal now with `axon journal add`, saying where things stand. Then carry on with what you were doing, if anything.",
-            )?;
+            hook::ask(&project.dir)?;
             println!("✔ asked {}", project.name);
             asked = true;
         } else {
@@ -130,7 +124,6 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         assert_eq!(last_lines(&dir, 5).unwrap(), "");
-        assert!(age(&dir).is_none());
         // 80 characters, though more than 80 bytes.
         add_line(&dir, &"é".repeat(80)).unwrap();
         for bad in ["", "  ", "two\nlines", &"x".repeat(81)] {

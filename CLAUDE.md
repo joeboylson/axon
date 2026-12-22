@@ -15,6 +15,7 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Restart sessions with plain `claude remote-control`, never `--continue`.** The plain command brings back every session a project had. `--continue` brings back only the first, and reopens it if it was archived.
 - **Hooks in `hooks/hooks.json` run in every Claude session on the computer**, so each one does nothing unless `AXON_PROJECT` is set. Axon sets it for the project sessions it starts, but not for the manager.
 - **Only `axon journal add` writes to a journal.** It keeps entries to one line of 80 characters.
+- **Never pass text from a file in `~/.axon` to a session as if the user said it.** Any session can write there. Hooks only send messages that are built into Axon.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.
 - **Settings for one project go in `~/.axon/<name>/axon.settings.json`.** The file is optional, and `Settings` in `project.rs` lists what it can hold. Settings for all of Axon go in `~/.axon/axon.settings.json` (`GlobalSettings`). Name settings so `true` means it runs, like `sessionEnabled`. If it can't be read, Axon says so and leaves the session as it is.

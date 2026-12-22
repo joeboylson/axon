@@ -9,13 +9,15 @@ use std::path::Path;
 /// edit ~/.axon without asking, except the files that decide what a session
 /// can do. Commands that change those, or delete a project, need the
 /// user's OK.
-pub const AXON_RULES: [(&str, &str); 10] = [
+pub const AXON_RULES: [(&str, &str); 12] = [
     ("allow", "Edit(~/.axon/**)"),
     ("allow", "Bash(axon journal *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
     ("deny", "Edit(~/.axon/*/axon.settings.json)"),
     ("deny", "Edit(~/.axon/axon.settings.json)"),
     ("deny", "Edit(~/.axon/manager/**)"),
+    ("deny", "Edit(~/.axon/*/journal.md)"),
+    ("deny", "Edit(~/.axon/*/.state/**)"),
     ("ask", "Bash(axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
     ("ask", "Bash(axon remove *)"),
@@ -97,7 +99,9 @@ mod tests {
                 "Edit(~/.axon/*/axon.code-workspace)",
                 "Edit(~/.axon/*/axon.settings.json)",
                 "Edit(~/.axon/axon.settings.json)",
-                "Edit(~/.axon/manager/**)"
+                "Edit(~/.axon/manager/**)",
+                "Edit(~/.axon/*/journal.md)",
+                "Edit(~/.axon/*/.state/**)"
             ])
         );
         assert_eq!(

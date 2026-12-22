@@ -19,7 +19,10 @@ const REMIND_EVERY: Duration = Duration::from_secs(5 * 60);
 /// limit, a line that can't be saved would keep Claude busy forever.
 const MOST_REFUSALS: usize = 3;
 
-const HOW_TO: &str = "Axon keeps a journal for this project. Run `axon journal add \"<text>\"` when you finish something, when the user decides something, or when you get stuck. Each entry is one line of at most 80 characters that makes sense on its own, like \"fixed the login redirect, tests pass\". Don't mention these entries to the user unless they ask.";
+const REQUEST_FILE: &str = "journal-request";
+const REQUEST: &str = "The user asked through Axon for a journal entry. Add one now with `axon journal add`, saying where things stand. Then carry on with what you were doing, if anything.";
+
+const HOW_TO: &str = "Axon keeps a journal for this project. Run `axon journal add \"<text>\"` when you finish something, when the user decides something, or when you get stuck. Each entry is one line of at most 80 characters that makes sense on its own, like \"fixed the login redirect, tests pass\". Don't use backticks, dollar signs or double quotes in it, because the shell would act on them. Don't mention these entries to the user unless they ask.";
 
 pub fn run(paths: &Paths, moment: &str) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE).map_err(|_| "not an Axon session".to_string())?;
@@ -54,6 +57,8 @@ struct SessionState {
     refusals: PathBuf,
     /// Its time is that of the last reminder.
     reminded: PathBuf,
+    /// Its time is that of the session's last journal line, or of its start.
+    noted: PathBuf,
 }
 
 impl SessionState {
@@ -68,6 +73,7 @@ impl SessionState {
             waiter: state.join(format!("{id}.waiter")),
             refusals: state.join(format!("{id}.refusals")),
             reminded: state.join(format!("{id}.reminded")),
+            noted: state.join(format!("{id}.noted")),
         })
     }
 }
@@ -76,15 +82,13 @@ fn state_dir(dir: &Path) -> PathBuf {
     dir.join(".state")
 }
 
-/// Leaves a request for every session of a project.
-pub fn ask(dir: &Path, text: &str) -> Result<(), String> {
+/// Asks every session of a project for a journal line. Only the file's time
+/// matters. Its text is never passed on, or one session could use it to give
+/// another one orders.
+pub fn ask(dir: &Path) -> Result<(), String> {
     let state = state_dir(dir);
-    // Written whole under another name first, so nobody reads half of it.
-    let (temp, file) = (state.join("ask.new"), state.join("ask"));
-    fs::create_dir_all(&state)
-        .and_then(|_| fs::write(&temp, text))
-        .and_then(|_| fs::rename(&temp, &file))
-        .map_err(|e| format!("can't write {}: {e}", file.display()))
+    fs::create_dir_all(&state).map_err(|e| format!("can't create {}: {e}", state.display()))?;
+    touch(&state.join(REQUEST_FILE))
 }
 
 /// Deletes what other sessions left behind if they ended more than a day ago.
@@ -99,7 +103,7 @@ fn clean_up(dir: &Path, session: &SessionState) {
             waiter != session.waiter && waiter.extension().is_some_and(|kind| kind == "waiter");
         // A session that's still going keeps its file locked.
         if is_old && is_waiter && File::open(&waiter).is_ok_and(|f| f.try_lock().is_ok()) {
-            for kind in ["waiter", "refusals", "reminded"] {
+            for kind in ["waiter", "refusals", "reminded", "noted"] {
                 let _ = fs::remove_file(waiter.with_extension(kind));
             }
         }
@@ -108,10 +112,8 @@ fn clean_up(dir: &Path, session: &SessionState) {
 
 fn start(dir: &Path, session: &SessionState) -> Result<Value, String> {
     clean_up(dir, session);
-    // The time until the first line is due counts from now.
-    if journal::age(dir).is_none() {
-        let file = journal::file(dir);
-        fs::write(&file, "").map_err(|e| format!("can't write {}: {e}", file.display()))?;
+    if !session.noted.exists() {
+        touch(&session.noted)?;
     }
     let lines = journal::last_lines(dir, 20)?;
     let context = if lines.is_empty() {
@@ -126,7 +128,7 @@ fn start(dir: &Path, session: &SessionState) -> Result<Value, String> {
 fn tool(dir: &Path, session: &SessionState) -> Result<Option<Value>, String> {
     let recent = changed_at(&session.reminded)
         .is_some_and(|time| time.elapsed().unwrap_or_default() < REMIND_EVERY);
-    if recent || !is_line_due(dir)? {
+    if recent || !is_line_due(dir, session)? {
         return Ok(None);
     }
     touch(&session.reminded)?;
@@ -143,58 +145,89 @@ fn stop(dir: &Path, session: &SessionState, sent_back: bool) -> Result<Option<Va
     } else {
         0
     };
-    if refusals >= MOST_REFUSALS || !is_line_due(dir)? {
+    if refusals >= MOST_REFUSALS || !is_line_due(dir, session)? {
         return Ok(None);
     }
     fs::write(&session.refusals, "x".repeat(refusals + 1))
         .map_err(|e| format!("can't write {}: {e}", session.refusals.display()))?;
     Ok(Some(json!({
         "decision": "block",
-        "reason": "The journal is due for a line. Add one now with `axon journal add \"<text>\"`, at most 80 characters, saying what happened since the last one. Then stop, without repeating your reply.",
+        "reason": "The journal is due for a line. Add one now with `axon journal add \"<text>\"`, at most 80 characters and without backticks, dollar signs or double quotes, saying what happened since the last one. Then stop, without repeating your reply.",
     })))
 }
 
-fn is_line_due(dir: &Path) -> Result<bool, String> {
-    let minutes = Settings::read(dir)?.journal_every_minutes;
+/// Whether this session has gone too long without a journal line.
+fn is_line_due(dir: &Path, session: &SessionState) -> Result<bool, String> {
+    // Axon itself reports settings it can't read.
+    let minutes = Settings::read(dir)
+        .unwrap_or_default()
+        .journal_every_minutes;
+    let Some(noted) = changed_at(&session.noted) else {
+        // The session is older than these hooks, so start counting now.
+        touch(&session.noted)?;
+        return Ok(false);
+    };
     let due = Duration::from_secs(minutes.saturating_mul(60));
-    Ok(minutes > 0 && journal::age(dir).is_none_or(|age| age >= due))
+    Ok(minutes > 0 && noted.elapsed().unwrap_or_default() >= due)
+}
+
+/// Remembers that a session just added a journal line.
+pub fn mark_noted(dir: &Path, session_id: &str) -> Result<(), String> {
+    touch(&SessionState::new(dir, session_id)?.noted)
 }
 
 /// Waits in the background for a request to this session. Exit code 2 makes
 /// Claude Code wake the session and show it what's printed here.
 fn wait(dir: &Path, session: &SessionState) -> Result<(), String> {
-    let is_new = !session.waiter.exists();
+    let Some(waiter) = become_waiter(session)? else {
+        return Ok(());
+    };
+    let request = state_dir(dir).join(REQUEST_FILE);
+    let claude = parent_id();
+    // Once Claude is gone, this program gets another parent.
+    while parent_id() == claude {
+        if is_new_request(&waiter, &request)? {
+            eprintln!("{REQUEST}");
+            std::process::exit(2);
+        }
+        thread::sleep(CHECK_EVERY);
+    }
+    Ok(())
+}
+
+/// Locks the session's waiter file, or returns nothing if another program is
+/// already waiting for this session.
+fn become_waiter(session: &SessionState) -> Result<Option<File>, String> {
     let problem = |e: std::io::Error| format!("{}: {e}", session.waiter.display());
+    let is_first = !session.waiter.exists();
     let waiter = File::options()
         .create(true)
         .append(true)
         .open(&session.waiter)
         .map_err(problem)?;
-    // Another one is already waiting.
     if waiter.try_lock().is_err() {
-        return Ok(());
+        return Ok(None);
     }
-    if is_new {
+    // Requests from before this session aren't for it.
+    if is_first {
         waiter.set_modified(SystemTime::now()).map_err(problem)?;
     }
+    Ok(Some(waiter))
+}
 
-    let ask = state_dir(dir).join("ask");
-    let claude = parent_id();
-    loop {
-        if parent_id() != claude {
-            return Ok(());
-        }
-        let last = waiter
-            .metadata()
-            .and_then(|m| m.modified())
-            .map_err(problem)?;
-        if let Some(asked) = changed_at(&ask).filter(|asked| *asked > last) {
-            let text = fs::read_to_string(&ask).map_err(|e| format!("{}: {e}", ask.display()))?;
+/// Whether there's a request this session hasn't had yet. Says so only once.
+fn is_new_request(waiter: &File, request: &Path) -> Result<bool, String> {
+    let problem = |e: std::io::Error| format!("can't check for requests: {e}");
+    let last = waiter
+        .metadata()
+        .and_then(|meta| meta.modified())
+        .map_err(problem)?;
+    match changed_at(request) {
+        Some(asked) if asked > last => {
             waiter.set_modified(asked).map_err(problem)?;
-            eprintln!("Message from Axon, sent on the user's behalf: {text}");
-            std::process::exit(2);
+            Ok(true)
         }
-        thread::sleep(CHECK_EVERY);
+        _ => Ok(false),
     }
 }
 
@@ -220,10 +253,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let session = SessionState::new(&dir, "abc-123").unwrap();
         let make_old = || {
-            let file = File::options()
-                .append(true)
-                .open(journal::file(&dir))
-                .unwrap();
+            let file = File::options().append(true).open(&session.noted).unwrap();
             let time = SystemTime::now() - Duration::from_secs(31 * 60);
             file.set_modified(time).unwrap();
         };
@@ -248,6 +278,16 @@ mod tests {
         );
         assert!(stop(&dir, &session, false).unwrap().is_some());
 
+        // Another session's line doesn't count for this one, but its own does.
+        mark_noted(&dir, "other").unwrap();
+        assert!(stop(&dir, &session, false).unwrap().is_some());
+        mark_noted(&dir, "abc-123").unwrap();
+        assert!(stop(&dir, &session, false).unwrap().is_none());
+        make_old();
+
+        // With settings it can't read, it uses the default.
+        fs::write(dir.join("axon.settings.json"), "{").unwrap();
+        assert!(stop(&dir, &session, false).unwrap().is_some());
         fs::write(
             dir.join("axon.settings.json"),
             r#"{"journalEveryMinutes": 0}"#,
@@ -258,6 +298,40 @@ mod tests {
         for bad in ["", "../x", "a/b"] {
             assert!(SessionState::new(&dir, bad).is_err());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_session_gets_a_request_once() {
+        let dir = std::env::temp_dir().join(format!("axon-request-test-{}", std::process::id()));
+        let request = state_dir(&dir).join(REQUEST_FILE);
+        let request_at = |seconds: u64| {
+            ask(&dir).unwrap();
+            let file = File::options().append(true).open(&request).unwrap();
+            let time = SystemTime::now() + Duration::from_secs(seconds);
+            file.set_modified(time).unwrap();
+        };
+        let one = SessionState::new(&dir, "one").unwrap();
+        let two = SessionState::new(&dir, "two").unwrap();
+
+        ask(&dir).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        let waiter = become_waiter(&one).unwrap().unwrap();
+        assert!(become_waiter(&one).unwrap().is_none(), "two waiters");
+        assert!(!is_new_request(&waiter, &request).unwrap(), "too old");
+
+        request_at(5);
+        assert!(is_new_request(&waiter, &request).unwrap());
+        assert!(!is_new_request(&waiter, &request).unwrap(), "asked twice");
+
+        // One that arrives while nobody is waiting isn't lost.
+        drop(waiter);
+        request_at(10);
+        let waiter = become_waiter(&one).unwrap().unwrap();
+        assert!(is_new_request(&waiter, &request).unwrap());
+
+        let other = become_waiter(&two).unwrap().unwrap();
+        assert!(is_new_request(&other, &request).unwrap());
         fs::remove_dir_all(&dir).unwrap();
     }
 

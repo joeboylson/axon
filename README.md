@@ -18,7 +18,7 @@ axon install
 `axon install` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove` or `axon manager`
+2. adds rules to `~/.claude/settings.json`. Claude can edit files in `~/.axon` without asking, but can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's journal. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove` or `axon manager`
 3. installs the Claude Code plugin from GitHub, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a systemd user service (part of Linux) that keeps Axon running after the terminal closes and starts it each time you log in
 5. if yes, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`)
@@ -140,7 +140,7 @@ Claude keeps a journal for each project in `~/.axon/<name>/journal.md`: one line
 ```
 
 - **New sessions see the last 20 lines**, so they know what happened before.
-- **Claude can't skip it for long.** If the last line is over 30 minutes old when Claude finishes a reply, it's sent back to add one, up to 3 times. During long jobs it gets reminders.
+- **Claude can't skip it for long.** If a session hasn't added a line for 30 minutes when it finishes a reply, it's sent back to add one, up to 3 times. During long jobs it gets reminders.
 - **`axon journal ask` wakes idle sessions** and asks them for a line right away. You can ask the manager to do this.
 
 This works through the Claude Code plugin, and only in sessions that Axon starts.
