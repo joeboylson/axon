@@ -46,14 +46,14 @@ pub fn run(paths: &Paths) -> Result<(), String> {
         // Restarting comes last: when a session runs `axon update`, it stops
         // that session, and this program with it.
         println!("Restarting Axon in the background. Sessions reconnect in a moment.");
-        return service::install(&paths.service_file());
+        return service::install(paths);
     }
     if confirm("Run Axon in the background, and start it each time you log in?") {
         // The background copy would stop at once if another one is running.
         drop(supervisor::lock(paths).map_err(|e| {
             format!("{e}. Stop it, then run `axon install` again to run it in the background")
         })?);
-        service::install(&paths.service_file())?;
+        service::install(paths)?;
         println!("✔ Axon is running in the background");
         println!("  see what it's doing: journalctl --user -u axon -f");
 

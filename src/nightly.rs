@@ -6,9 +6,9 @@ use crate::hook::{self, Request};
 use crate::journal;
 use crate::json_file;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{self, GlobalSettings, MANAGER};
 use crate::records;
-use crate::supervisor;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -82,7 +82,7 @@ pub fn run_if_due(paths: &Paths) -> Result<(), String> {
         let dir = &project.dir;
         // The manager has no journal, so there's nothing to hand off.
         if project.name != MANAGER
-            && supervisor::is_running(paths, dir)
+            && process::is_served(dir)
             && hook::has_listener(dir)
             && !handoff::is_under_way(dir)
             && has_new_work(dir)

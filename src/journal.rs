@@ -4,9 +4,9 @@
 use crate::hook::{self, Request};
 use crate::json_file;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{self, MANAGER, PROJECT_VARIABLE, SETTINGS_FILE, Settings, find_dir};
 use crate::records;
-use crate::supervisor;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -95,7 +95,7 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
     }
     let mut asked = false;
     for project in projects {
-        if supervisor::is_running(paths, &project.dir) {
+        if process::is_served(&project.dir) {
             hook::ask(&project.dir, Request::Journal)?;
             println!("✔ asked {}", project.name);
             asked = true;

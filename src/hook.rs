@@ -7,6 +7,7 @@ use crate::journal;
 use crate::json_file;
 use crate::manager;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{PROJECT_VARIABLE, Settings, find_dir};
 use crate::records;
 use serde_json::{Value, json};
@@ -58,6 +59,11 @@ pub fn request_file(dir: &Path, request: Request) -> PathBuf {
 const HOW_TO: &str = "Axon keeps a journal for this project. Run `axon journal add \"<text>\"` when you finish something, when the user decides something, or when you get stuck. Each entry is one line of at most 80 characters that makes sense on its own, like \"fixed the login redirect, tests pass\". Don't use backticks, dollar signs or double quotes in it, because the shell would act on them. Don't mention these entries to the user unless they ask.";
 
 pub fn run(paths: &Paths, moment: &str) -> Result<(), String> {
+    // A session can run `claude` itself, such as in a script. That one isn't in
+    // the project's list, and waiting for requests would keep it from exiting.
+    if !process::parent_is_session() {
+        return Ok(());
+    }
     if moment == "manager" {
         println!(
             "{}",
@@ -130,18 +136,6 @@ pub fn ask(dir: &Path, request: Request) -> Result<(), String> {
     let state = records::state(dir);
     fs::create_dir_all(&state).map_err(|e| format!("can't create {}: {e}", state.display()))?;
     touch(&request_file(dir, request))
-}
-
-/// How many sessions were passed the request made at `asked`.
-pub fn sessions_that_got(dir: &Path, asked: SystemTime) -> usize {
-    fs::read_dir(records::state(dir))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|file| file.extension().is_some_and(|kind| kind == "waiter"))
-        .filter(|waiter| changed_at(waiter).is_some_and(|time| time == asked))
-        .count()
 }
 
 /// Deletes what other sessions left behind if they ended more than a day ago.

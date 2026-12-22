@@ -4,21 +4,23 @@
 use crate::handoff;
 use crate::json_file;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{SETTINGS_FILE, Settings, find_dir};
 use crate::prompt::confirm;
-use crate::supervisor;
 use serde_json::Value;
 use std::path::Path;
 
 pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
     let dir = find_dir(paths, name)?;
-    if Settings::read(&dir)?.session_enabled && supervisor::is_running(paths, &dir) {
+    if Settings::read(&dir)?.session_enabled && process::is_served(&dir) {
         println!("This closes {name}'s open conversations.");
         println!("They come back only if you turn it on again within about 4 hours.");
         if confirm("Save a handoff first, so a later session knows where you stopped?") {
             return off_after_handoff(paths, name);
         }
     }
+    // One that's still being written would hold this up.
+    handoff::cancel(&dir);
     set_enabled(&dir, false)?;
     println!("✔ {name} is off, and stays off until you run `axon on {name}`");
     Ok(())
@@ -30,6 +32,7 @@ pub fn off_after_handoff(paths: &Paths, name: &str) -> Result<(), String> {
     handoff::request(paths, name)?;
     set_enabled(&dir, false)?;
     println!("✔ {name} is writing a handoff note, then turns off. That takes up to 5 minutes");
+    println!("  If a session is too busy to write one, nothing is closed and {name} stays on.");
     println!("  `axon on {name}` starts a new conversation that picks up from the note.");
     Ok(())
 }
@@ -40,7 +43,7 @@ pub fn on(paths: &Paths, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
+pub fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
     // Axon ignores a file it can't read, so don't claim a change to one worked.
     if Settings::read(dir)?.session_enabled != enabled {
         json_file::edit(&dir.join(SETTINGS_FILE), |root| {

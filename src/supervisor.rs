@@ -5,6 +5,7 @@ use crate::paths::Paths;
 use crate::project::{self, Found, GlobalSettings, Project};
 use crate::records;
 use crate::settings;
+use crate::switch;
 use crate::trust;
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
@@ -66,22 +67,6 @@ fn session_name(machine: &str, project: &str) -> String {
         "" => format!("[axon] {project}"),
         machine => format!("[axon:{machine}] {project}"),
     }
-}
-
-/// Whether a session's program is running in `dir`, whichever program started
-/// it. It may still be offline.
-pub fn is_running(paths: &Paths, dir: &Path) -> bool {
-    let (Ok(dir), Ok(processes)) = (fs::canonicalize(dir), fs::read_dir(paths.processes())) else {
-        return false;
-    };
-    processes
-        .flatten()
-        .map(|entry| entry.path())
-        .any(|process| {
-            fs::read_link(process.join("cwd")).is_ok_and(|cwd| cwd == dir)
-                && fs::read(process.join("cmdline"))
-                    .is_ok_and(|args| args.split(|b| *b == 0).any(|arg| arg == b"remote-control"))
-        })
 }
 
 /// Makes sure only one Axon runs at a time, since two would start every session
@@ -263,8 +248,14 @@ impl Session {
                 self.ask_to_stop();
             }
             Progress::TooLate => {
-                self.say("got no handoff in time, so its conversation stays open");
                 handoff::cancel(&self.project.dir);
+                // `axon off --handoff` turned it off already, but closing it
+                // now would cut off whatever kept it from writing the note.
+                let result = switch::set_enabled(&self.project.dir, true);
+                self.say("got no handoff in time, so its conversation stays open and it stays on");
+                if let Err(e) = result {
+                    self.say(&e);
+                }
             }
         }
     }
@@ -480,34 +471,6 @@ mod tests {
         fs::remove_file(&off).unwrap();
         supervisor.update(project::load_all(&paths));
         assert_eq!(names(&supervisor), ["two"]);
-    }
-
-    #[test]
-    fn is_running_finds_a_session_by_its_folder() {
-        let home = TestDir::new("running");
-        let paths = Paths::new(home.to_path_buf());
-        let (one, two) = (home.join("one"), home.join("two"));
-        fs::create_dir_all(&one).unwrap();
-        fs::create_dir_all(&two).unwrap();
-        let start = |dir: &Path, arg: &str| {
-            Command::new("sh")
-                .args(["-c", "read line", "sh", arg])
-                .current_dir(dir)
-                .stdin(Stdio::piped())
-                .spawn()
-                .unwrap()
-        };
-
-        let mut session = start(&one, "remote-control");
-        let mut other = start(&two, "something-else");
-        assert!(is_running(&paths, &one));
-        assert!(!is_running(&paths, &two));
-
-        for child in [&mut session, &mut other] {
-            child.kill().unwrap();
-            child.wait().unwrap();
-        }
-        assert!(!is_running(&paths, &one));
     }
 
     #[test]

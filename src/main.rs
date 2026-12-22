@@ -9,6 +9,7 @@ mod manager;
 mod new;
 mod nightly;
 mod paths;
+mod process;
 mod project;
 mod prompt;
 mod records;
@@ -137,7 +138,7 @@ fn list(paths: &Paths) -> Result<(), String> {
         eprintln!("{problem}");
     }
     for p in &found.projects {
-        let is_running = supervisor::is_running(paths, &p.dir);
+        let is_running = process::is_served(&p.dir);
         let state = if !is_running && found.turned_off.contains(&p.name) {
             "off"
         } else if handoff::is_under_way(&p.dir) {

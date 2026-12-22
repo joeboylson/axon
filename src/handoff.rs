@@ -10,6 +10,7 @@
 use crate::hook::{self, Request};
 use crate::json_file;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{PROJECT_VARIABLE, find_dir};
 use crate::records;
 use crate::supervisor;
@@ -46,7 +47,7 @@ pub fn request(paths: &Paths, name: &str) -> Result<(), String> {
     if supervisor::lock(paths).is_ok() {
         return Err("Axon isn't running, so it can't do a handoff".into());
     }
-    if !supervisor::is_running(paths, &dir) {
+    if !process::is_served(&dir) {
         return Err(format!(
             "{name} isn't running, so there's nothing to hand off"
         ));
@@ -70,16 +71,20 @@ pub fn is_under_way(dir: &Path) -> bool {
 pub fn save(paths: &Paths) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE)
         .map_err(|_| "only a session started by Axon can save a handoff note".to_string())?;
+    let session = process::own_session()
+        .ok_or("can't tell which session this is, so the note wasn't saved")?;
     let mut text = String::new();
     std::io::stdin()
         .read_to_string(&mut text)
         .map_err(|e| format!("can't read the note: {e}"))?;
-    let file = save_note(&find_dir(paths, &name)?, &text)?;
+    let file = save_note(&find_dir(paths, &name)?, session, &text)?;
     println!("✔ saved {}", file.display());
     Ok(())
 }
 
-fn save_note(dir: &Path, text: &str) -> Result<PathBuf, String> {
+/// `session` is the process ID of the session that wrote it. It goes in the file
+/// name, so Axon knows which sessions are done.
+fn save_note(dir: &Path, session: u32, text: &str) -> Result<PathBuf, String> {
     let lines = text.trim().lines().count();
     if lines == 0 {
         return Err("the note is empty. Pipe it in".into());
@@ -93,13 +98,7 @@ fn save_note(dir: &Path, text: &str) -> Result<PathBuf, String> {
     let problem = |e: std::io::Error| format!("can't save the note in {}: {e}", notes.display());
     fs::create_dir_all(&notes).map_err(problem)?;
     let time = crate::journal::now("%F-%H%M%S").map_err(problem)?;
-    // Several sessions may save in the same second.
-    let mut file = notes.join(format!("{time}.md"));
-    let mut count = 2;
-    while file.exists() {
-        file = notes.join(format!("{time}-{count}.md"));
-        count += 1;
-    }
+    let file = notes.join(format!("{time}-{session}.md"));
     fs::write(&file, format!("{}\n", text.trim())).map_err(problem)?;
     Ok(file)
 }
@@ -109,7 +108,7 @@ fn save_note(dir: &Path, text: &str) -> Result<PathBuf, String> {
 pub enum Progress {
     /// Nobody asked for one, or a session is still writing.
     Nothing,
-    /// Every session that got the request saved a note.
+    /// Every open session saved a note.
     Ready(Vec<PathBuf>),
     /// A session didn't save one in time. It may be busy with a long job, or
     /// waiting for the user, so it mustn't be closed.
@@ -128,8 +127,14 @@ pub fn progress(dir: &Path) -> Progress {
         .filter(|note| hook::changed_at(note).is_some_and(|time| time >= asked))
         .collect();
     notes.sort();
-    let expected = hook::sessions_that_got(dir, asked);
-    if expected > 0 && notes.len() >= expected {
+    let has_note = |session: &u32| {
+        let end = format!("-{session}.md");
+        notes
+            .iter()
+            .any(|note| note.to_string_lossy().ends_with(&end))
+    };
+    let sessions = process::sessions_in(dir);
+    if !sessions.is_empty() && sessions.iter().all(has_note) {
         Progress::Ready(notes)
     } else if asked.elapsed().unwrap_or_default() >= WRITING_TIME {
         Progress::TooLate
@@ -240,6 +245,7 @@ fn is_session_id(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::tests::{start, stop};
     use crate::test_dir::TestDir;
     use std::fs::File;
 
@@ -255,34 +261,35 @@ mod tests {
 ";
 
     #[test]
-    fn a_handoff_needs_a_note_from_every_session_in_time() {
+    fn a_handoff_needs_a_note_from_every_open_session_in_time() {
         let dir = TestDir::new("handoff");
         assert_eq!(progress(&dir), Progress::Nothing);
-
         hook::ask(&dir, Request::Handoff).unwrap();
-        let request = hook::request_file(&dir, Request::Handoff);
-        let asked = hook::changed_at(&request).unwrap();
-        for id in ["one", "two"] {
-            let waiter = File::create(records::state(&dir).join(format!("{id}.waiter"))).unwrap();
-            waiter.set_modified(asked).unwrap();
-        }
-        assert_eq!(progress(&dir), Progress::Nothing);
-        save_note(&dir, "# first").unwrap();
-        assert_eq!(progress(&dir), Progress::Nothing, "one still writing");
-        save_note(&dir, "# second").unwrap();
-        assert!(matches!(progress(&dir), Progress::Ready(notes) if notes.len() == 2));
-        assert!(save_note(&dir, " \n").is_err());
-        assert!(save_note(&dir, &"x\n".repeat(101)).is_err());
+        assert_eq!(progress(&dir), Progress::Nothing, "no sessions");
 
-        // Out of time, and a session never saved one.
+        let one = start(&dir, "--sdk-url");
+        let two = start(&dir, "--sdk-url");
+        save_note(&dir, one.id(), "# first").unwrap();
+        save_note(&dir, 1, "# from one that's gone").unwrap();
+        assert_eq!(progress(&dir), Progress::Nothing, "one still writing");
+        save_note(&dir, two.id(), "# second").unwrap();
+        assert!(matches!(progress(&dir), Progress::Ready(notes) if notes.len() == 3));
+        assert!(save_note(&dir, 1, " \n").is_err());
+        assert!(save_note(&dir, 1, &"x\n".repeat(101)).is_err());
+
+        // Out of time, and one session never saved a note.
         fs::remove_dir_all(records::handoffs(&dir)).unwrap();
+        save_note(&dir, one.id(), "# first").unwrap();
         drop_old_request(&dir);
+        let request = hook::request_file(&dir, Request::Handoff);
         assert!(request.exists());
         let file = File::options().append(true).open(&request).unwrap();
         file.set_modified(SystemTime::now() - WRITING_TIME).unwrap();
         assert_eq!(progress(&dir), Progress::TooLate);
         drop_old_request(&dir);
         assert!(!request.exists());
+        stop(one);
+        stop(two);
     }
 
     #[test]

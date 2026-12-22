@@ -33,11 +33,6 @@ impl Paths {
         self.axon_dir.join(crate::project::MANAGER)
     }
 
-    /// Where Linux lists every running program.
-    pub fn processes(&self) -> PathBuf {
-        "/proc".into()
-    }
-
     /// Where Linux keeps this computer's name.
     pub fn machine_name(&self) -> PathBuf {
         "/proc/sys/kernel/hostname".into()

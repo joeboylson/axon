@@ -153,7 +153,7 @@ This works through the Claude Code plugin, and only in sessions that Axon starts
 
 A long conversation gets slow and costly. `axon handoff <name>` swaps it for a fresh one:
 
-1. Claude checks the real state and saves a note in `~/.axon/<name>/records/handoffs/`. If a session doesn't manage that within 5 minutes, for example because it's busy with a long job, nothing is closed.
+1. Claude checks the real state and saves a note in `~/.axon/<name>/records/handoffs/`. Every open session in the project has to. If one doesn't manage it within 5 minutes, for example because it's busy with a long job, nothing is closed.
 2. Axon closes the conversation and starts a new one. The project can't be reached for about 3 minutes, because Claude's server holds on to the old connection for that long.
 3. The new session reads the note, checks what changed since, and posts "Where we were".
 4. After that, it asks to archive the old conversation. Claude Code always asks you for that, so it takes one tap. Until then the old one stays in your list, offline.
@@ -248,6 +248,7 @@ src/
   manager.rs         `axon manager`
   journal.rs         `axon journal`
   handoff.rs         `axon handoff`
+  process.rs         finds running sessions
   records.rs         where a project's log, journal and handoffs are
   nightly.rs         `axon nightly`
   hook.rs            what Claude Code runs to keep the journal going and wake sessions
