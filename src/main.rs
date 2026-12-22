@@ -57,15 +57,15 @@ fn keep_running(paths: &Paths) -> Result<(), String> {
         return Err("Axon is already running. If it's the background one, see it with `systemctl --user status axon`".into());
     }
 
-    let projects = project::load_all(&paths.axon_dir)?;
-    if projects.is_empty() {
-        return Err(format!("no projects in {}", paths.axon_dir.display()));
-    }
-    supervisor::run(projects)
+    supervisor::run(paths)
 }
 
 fn list(paths: &Paths) -> Result<(), String> {
-    for p in project::load_all(&paths.axon_dir)? {
+    let found = project::load_all(&paths.axon_dir)?;
+    for reason in &found.skipped {
+        eprintln!("{reason}");
+    }
+    for p in &found.projects {
         println!("{}  ({})", p.name, p.dir.display());
         for dir in &p.code_dirs {
             println!("  {}", dir.display());

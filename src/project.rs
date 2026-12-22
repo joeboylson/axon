@@ -24,9 +24,17 @@ struct Folder {
     path: PathBuf,
 }
 
-/// Reads every project in `axon_dir`, sorted by name. A project that can't be
-/// read is reported and skipped, so one bad file doesn't hide the rest.
-pub fn load_all(axon_dir: &Path) -> Result<Vec<Project>, String> {
+/// What's in `~/.axon` right now.
+pub struct Found {
+    /// Sorted by name.
+    pub projects: Vec<Project>,
+    /// Why each unreadable project was left out, so one bad file doesn't hide
+    /// the rest.
+    pub skipped: Vec<String>,
+}
+
+/// Reads every project in `axon_dir`.
+pub fn load_all(axon_dir: &Path) -> Result<Found, String> {
     let entries =
         fs::read_dir(axon_dir).map_err(|e| format!("can't read {}: {e}", axon_dir.display()))?;
 
@@ -37,13 +45,14 @@ pub fn load_all(axon_dir: &Path) -> Result<Vec<Project>, String> {
     dirs.sort();
 
     let mut projects = Vec::new();
+    let mut skipped = Vec::new();
     for dir in dirs {
         match load(axon_dir, &dir) {
             Ok(project) => projects.push(project),
-            Err(e) => eprintln!("skipped {e}"),
+            Err(e) => skipped.push(format!("skipped {e}")),
         }
     }
-    Ok(projects)
+    Ok(Found { projects, skipped })
 }
 
 fn load(axon_dir: &Path, dir: &Path) -> Result<Project, String> {

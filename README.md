@@ -25,7 +25,7 @@ While it runs in the background:
 
 ```
 journalctl --user -u axon -f        see what Axon is doing
-systemctl --user restart axon       restart it, for example after adding a project
+systemctl --user restart axon       restart it, for example after an update
 systemctl --user stop axon          stop it and every session
 ```
 
@@ -42,7 +42,11 @@ axon setup                     one-time setup
 
 Only one Axon runs at a time. A second one stops with a message instead of starting every session twice.
 
-Axon reads the project list once, when it starts. Restart it after adding or removing a project.
+Axon checks `~/.axon` every 2 seconds, so you don't need to restart it when projects change:
+
+- **Add a project** and its session starts by itself, as soon as Claude Code trusts the folder.
+- **Delete a project's folder** and its session stops. The other sessions keep running.
+- **Change a project's code folders** and its session uses them the next time it starts.
 
 Each session's output goes to `~/.axon/<name>/logs/axon.log`. When a session stops, Axon restarts it and picks the last conversation back up. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes.
 
@@ -104,7 +108,7 @@ src/
   main.rs            reads the command and runs it
   paths.rs           every file and folder outside the repo that Axon touches
   project.rs         reads the projects in ~/.axon
-  supervisor.rs      `axon`: starts each session and restarts it when it stops
+  supervisor.rs      `axon`: keeps the sessions matched to ~/.axon and restarts any that stop
   new.rs             `axon new`
   setup.rs           `axon setup`
   service.rs         runs Axon in the background with systemd

@@ -1,6 +1,9 @@
-use crate::project::Project;
+use crate::paths::Paths;
+use crate::project::{self, Found, Project};
 use crate::settings;
+use crate::trust;
 use std::fs::{self, File, OpenOptions};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,6 +16,16 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const QUICK_EXIT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(5);
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(300);
+/// How long a removed project's session gets to shut down before it's forced.
+const STOP_WAIT: Duration = Duration::from_secs(10);
+
+/// Every session Axon looks after, matched to the folders in `~/.axon`.
+#[derive(Default)]
+struct Supervisor {
+    sessions: Vec<Session>,
+    /// Problems already shown, so they aren't repeated on every check.
+    reported: Vec<String>,
+}
 
 struct Session {
     project: Project,
@@ -23,48 +36,140 @@ struct Session {
     resume: bool,
     /// Failed starts in a row. Each one doubles the wait before the next try.
     failures: u32,
+    /// Already said that this project is waiting to be trusted.
+    waiting_for_trust: bool,
+    /// Set once the project is removed: when to force its session to stop.
+    stop_by: Option<Instant>,
 }
 
-/// Keeps one `claude remote-control` session running per project. Never returns.
-pub fn run(projects: Vec<Project>) -> ! {
-    let now = Instant::now();
-    let mut sessions: Vec<Session> = projects
-        .into_iter()
-        .map(|project| Session {
+/// Keeps one `claude remote-control` session running per project, and picks up
+/// projects as they're added to or removed from `~/.axon`. Never returns.
+pub fn run(paths: &Paths) -> ! {
+    let claude_json = paths.claude_json();
+    let mut supervisor = Supervisor::default();
+    loop {
+        supervisor.update(project::load_all(&paths.axon_dir));
+        for session in &mut supervisor.sessions {
+            session.check(&claude_json);
+        }
+        supervisor.sessions.retain(|s| !s.is_finished());
+        thread::sleep(CHECK_EVERY);
+    }
+}
+
+impl Supervisor {
+    /// Matches the sessions to the projects found in `~/.axon`.
+    fn update(&mut self, found: Result<Found, String>) {
+        let Found { projects, skipped } = found.unwrap_or_else(|e| Found {
+            projects: Vec::new(),
+            skipped: vec![e],
+        });
+        for problem in &skipped {
+            if !self.reported.contains(problem) {
+                eprintln!("{problem}");
+            }
+        }
+        self.reported = skipped;
+
+        // Only a missing folder means the project was removed. One that can't
+        // be read may just be in the middle of an edit, so leave it running.
+        for session in &mut self.sessions {
+            if matches!(session.project.dir.try_exists(), Ok(false)) {
+                session.stop();
+            }
+        }
+
+        for project in projects {
+            match self
+                .sessions
+                .iter_mut()
+                .find(|s| s.project.name == project.name)
+            {
+                // The code folders may have changed. The next start uses them.
+                Some(session) => session.project = project,
+                None => self.sessions.push(Session::new(project)),
+            }
+        }
+    }
+}
+
+impl Session {
+    fn new(project: Project) -> Self {
+        let now = Instant::now();
+        Session {
             project,
             child: None,
             started_at: now,
             next_start: now,
             resume: false,
             failures: 0,
-        })
-        .collect();
-
-    loop {
-        for session in &mut sessions {
-            session.check();
+            waiting_for_trust: false,
+            stop_by: None,
         }
-        thread::sleep(CHECK_EVERY);
     }
-}
 
-impl Session {
-    fn check(&mut self) {
+    /// Asks the session to shut down, because its project was removed.
+    fn stop(&mut self) {
+        if self.stop_by.is_some() {
+            return;
+        }
+        self.stop_by = Some(Instant::now() + STOP_WAIT);
+        self.say("project removed, stopping its session");
+        if let Some(child) = &self.child {
+            // Rust can only force a program to stop. `kill` asks it to, which
+            // lets Claude disconnect cleanly. If this fails, STOP_WAIT covers it.
+            let _ = Command::new("kill").arg(child.id().to_string()).status();
+        }
+    }
+
+    /// Whether the project was removed and its session is gone.
+    fn is_finished(&self) -> bool {
+        self.stop_by.is_some() && self.child.is_none()
+    }
+
+    fn check(&mut self, claude_json: &Path) {
         match &mut self.child {
             None => {
-                if Instant::now() >= self.next_start {
+                if self.stop_by.is_none()
+                    && Instant::now() >= self.next_start
+                    && self.is_trusted(claude_json)
+                {
                     self.start();
                 }
             }
             Some(child) => match child.try_wait() {
-                Ok(None) => {}
+                Ok(None) => {
+                    if self.stop_by.is_some_and(|time| Instant::now() >= time) {
+                        let _ = child.kill();
+                    }
+                }
                 Ok(Some(status)) => {
                     self.child = None;
-                    self.stopped(&status.to_string());
+                    if self.stop_by.is_some() {
+                        self.say(&format!("stopped ({status})"));
+                    } else {
+                        self.stopped(&status.to_string());
+                    }
                 }
                 Err(e) => self.say(&format!("can't check session: {e}")),
             },
         }
+    }
+
+    /// Claude refuses to start in a folder it doesn't trust, so wait instead
+    /// of failing over and over. `axon new` creates the folder before it asks
+    /// about trust, so new projects often wait here for a moment.
+    fn is_trusted(&mut self, claude_json: &Path) -> bool {
+        // If trust can't be checked, let Claude decide.
+        let trusted = trust::is_trusted(claude_json, &self.project.dir).unwrap_or(true);
+        if !trusted && !self.waiting_for_trust {
+            self.say(&format!(
+                "waiting for Claude Code to trust {}",
+                self.project.dir.display()
+            ));
+        }
+        self.waiting_for_trust = !trusted;
+        trusted
     }
 
     fn start(&mut self) {
@@ -138,5 +243,52 @@ impl Session {
 
     fn say(&self, message: &str) {
         eprintln!("[{}] {message}", self.project.name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(supervisor: &Supervisor) -> Vec<&str> {
+        supervisor
+            .sessions
+            .iter()
+            .map(|s| s.project.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn update_follows_the_folders_in_axon_dir() {
+        let axon_dir =
+            std::env::temp_dir().join(format!("axon-supervisor-test-{}", std::process::id()));
+        let add = |name: &str| {
+            let dir = axon_dir.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(project::WORKSPACE_FILE);
+            fs::write(&file, r#"{"folders": [{"path": "/code"}]}"#).unwrap();
+            file
+        };
+        let mut supervisor = Supervisor::default();
+
+        let one = add("one");
+        supervisor.update(project::load_all(&axon_dir));
+        assert_eq!(names(&supervisor), ["one"]);
+
+        add("two");
+        supervisor.update(project::load_all(&axon_dir));
+        assert_eq!(names(&supervisor), ["one", "two"]);
+
+        // A broken workspace file doesn't stop a session.
+        fs::write(&one, "{").unwrap();
+        supervisor.update(project::load_all(&axon_dir));
+        assert!(supervisor.sessions.iter().all(|s| s.stop_by.is_none()));
+
+        fs::remove_dir_all(axon_dir.join("one")).unwrap();
+        supervisor.update(project::load_all(&axon_dir));
+        supervisor.sessions.retain(|s| !s.is_finished());
+        assert_eq!(names(&supervisor), ["two"]);
+
+        fs::remove_dir_all(&axon_dir).unwrap();
     }
 }
