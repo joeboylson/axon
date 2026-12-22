@@ -10,6 +10,8 @@ pub const WORKSPACE_FILE: &str = "axon.code-workspace";
 pub const SETTINGS_FILE: &str = "axon.settings.json";
 /// The manager's folder and session name. See `manager.rs`.
 pub const MANAGER: &str = "manager";
+/// Set in every project session Axon starts, to the project's name.
+pub const PROJECT_VARIABLE: &str = "AXON_PROJECT";
 
 /// One folder in `~/.axon`. Its Claude session runs in `dir` and works in
 /// `code_dirs`.
@@ -28,12 +30,16 @@ pub struct Project {
 pub struct Settings {
     /// Whether Axon keeps a session running for the project.
     pub session_enabled: bool,
+    /// Claude has to add a journal line at least this often while it works.
+    /// 0 turns that off.
+    pub journal_every_minutes: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             session_enabled: true,
+            journal_every_minutes: 30,
         }
     }
 }

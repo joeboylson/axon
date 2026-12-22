@@ -20,6 +20,9 @@ pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
 /// Returns the new project folder.
 fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String> {
     check_name(name)?;
+    if name == "ask" {
+        return Err("`axon journal ask` already means something else, so pick another name".into());
+    }
     if name == MANAGER {
         return Err("Axon keeps that name for its manager session, so pick another".into());
     }

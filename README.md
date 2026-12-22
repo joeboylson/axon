@@ -53,6 +53,8 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 | `axon off <name>` | stops a project's session and keeps it off, even after a reboot. Its open conversations come back if you turn it on again within about 4 hours |
 | `axon on <name>` | turns a project back on |
 | `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you answer `y`. Your code folders are not touched |
+| `axon journal [name]` | shows what Claude noted down, for one project or all of them |
+| `axon journal ask [name]` | asks running sessions to add a line now, for one project or all of them |
 | `axon manager on` or `off` | keeps a session running for managing Axon by chatting with Claude |
 | `axon install` | sets up everything Axon needs, safe to run again |
 | `axon update` | gets the newest version from GitHub |
@@ -125,8 +127,23 @@ Each project is a folder inside `~/.axon`:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `sessionEnabled` | `true` | whether Axon keeps a session running for the project. `axon on` and `axon off` change this for you |
+| `journalEveryMinutes` | `30` | how often Claude has to add a journal line while it works. `0` means it's never made to |
 
 If Axon can't read the file, or finds a setting it doesn't know, it says so and leaves a running session alone. It doesn't start a new one until the file is fixed.
+
+## The journal
+
+Claude keeps a journal for each project in `~/.axon/<name>/journal.md`: one line of at most 80 characters when it finishes something, you decide something, or it gets stuck.
+
+```
+2026-12-22 15:35  fixed the login redirect, tests pass
+```
+
+- **New sessions see the last 20 lines**, so they know what happened before.
+- **Claude can't skip it for long.** If the last line is over 30 minutes old when Claude finishes a reply, it's sent back to add one, up to 3 times. During long jobs it gets reminders.
+- **`axon journal ask` wakes idle sessions** and asks them for a line right away. You can ask the manager to do this.
+
+This works through the Claude Code plugin, and only in sessions that Axon starts.
 
 ## The manager
 
@@ -145,7 +162,7 @@ Its setting is in `~/.axon/axon.settings.json`, which holds settings that aren't
 
 ## Claude Code plugin
 
-This repo is also a Claude Code plugin, and `axon install` installs it. Its skill creates new projects by running `axon new`. Start it with `/axon:new-project`, or ask for a "new axon project".
+This repo is also a Claude Code plugin, and `axon install` installs it. It has the hooks (small programs Claude Code runs at set moments) that keep the [journal](#the-journal) going, and a skill that creates new projects by running `axon new`. Start it with `/axon:new-project`, or ask for a "new axon project".
 
 ## Uninstall
 
@@ -191,6 +208,8 @@ From a clone of this repo:
 .claude-plugin/
   plugin.json        plugin name, description and version
   marketplace.json   lets Claude Code install the plugin from this repo
+hooks/
+  hooks.json         when Claude Code runs `axon hook`
 skills/
   new-project/
     SKILL.md         creates a new project in ~/.axon
@@ -207,6 +226,8 @@ src/
   switch.rs          `axon off` and `axon on`
   remove.rs          `axon remove`
   manager.rs         `axon manager`
+  journal.rs         `axon journal`
+  hook.rs            what Claude Code runs to keep the journal going and wake sessions
   install.rs         `axon install`
   update.rs          `axon update`
   command.rs         runs other programs, like `cargo` and `systemctl`

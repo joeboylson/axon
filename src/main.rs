@@ -1,6 +1,8 @@
 mod add_folder;
 mod command;
+mod hook;
 mod install;
+mod journal;
 mod json_file;
 mod manager;
 mod new;
@@ -28,6 +30,8 @@ const USAGE: &str = "usage: axon [command]
   axon off <name>                stop a project's session and keep it off
   axon on <name>                 turn a project back on
   axon remove <name>             delete a project's folder in ~/.axon, after asking
+  axon journal [name]            show what Claude noted down, for one project or all
+  axon journal ask [name]        ask running sessions to add a line now
   axon manager on|off            keep a session running for managing Axon by chatting with Claude
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
   axon update                    get the newest Axon from GitHub";
@@ -57,6 +61,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["off", name] => switch::off(&paths, name),
         ["on", name] => switch::on(&paths, name),
         ["remove", name] => remove::run(&paths, name),
+        ["journal"] => journal::show_all(&paths),
+        ["journal", "ask"] => journal::ask(&paths, None),
+        ["journal", "ask", name] => journal::ask(&paths, Some(name)),
+        ["journal", "add", text] => journal::add(&paths, text),
+        ["journal", name] => journal::show(&paths, name),
+        // Only Claude Code runs this.
+        ["hook", moment] => hook::run(&paths, moment),
         ["manager", "on"] => manager::on(&paths),
         ["manager", "off"] => manager::off(&paths),
         ["install"] => install::run(&paths),

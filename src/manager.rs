@@ -59,7 +59,12 @@ fn write_folder(paths: &Paths) -> Result<(), String> {
     json_file::edit(&settings, |root| {
         json_file::object(root, "permissions", &settings)?.insert(
             "allow".into(),
-            json!(["Bash(axon list)", "Bash(axon on *)", "Bash(axon off *)"]),
+            json!([
+                "Bash(axon list)",
+                "Bash(axon journal)",
+                "Bash(axon on *)",
+                "Bash(axon off *)"
+            ]),
         );
         Ok(())
     })?;

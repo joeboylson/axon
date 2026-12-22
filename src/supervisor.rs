@@ -255,7 +255,12 @@ impl Session {
 
         // A plain start brings back every session this project had. Don't use
         // `--continue`: it brings back only the first, even if it was archived.
-        let child = Command::new("claude")
+        let mut command = Command::new("claude");
+        // The manager has no journal, so its hooks have nothing to do.
+        if self.project.name != project::MANAGER {
+            command.env(project::PROJECT_VARIABLE, &self.project.name);
+        }
+        let child = command
             .args(["remote-control", "--name"])
             .arg(session_name(machine, &self.project.name))
             .current_dir(&self.project.dir)

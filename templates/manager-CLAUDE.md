@@ -12,12 +12,16 @@ This session manages Axon, the program that keeps a Claude session running for e
 | `axon new <name> <folder>...` | creates a project for one or more code folders |
 | `axon add-folder <name> <folder>...` | gives a project more code folders |
 | `axon remove <name>` | deletes a project's folder in `~/.axon`, but not its code |
+| `axon journal` | shows the last lines Claude noted down in every project |
+| `axon journal <name>` | shows more of one project's journal |
+| `axon journal ask [name]` | asks running sessions to add a line now, for all projects or one |
 | `axon update` | gets the newest Axon |
 | `systemctl --user restart axon` | restarts Axon and every session |
 | `journalctl --user -u axon -n 50 --no-pager` | shows what Axon did recently |
 
 - **Run `axon list` first** when the user asks about a project, so you use its exact name. After a change, wait 5 seconds and run it again to check that it worked.
 - **`axon new` and `axon remove` ask a question you can't answer here.** Ask the user yourself first. For `axon new`: may Axon mark the new folder as trusted in `~/.claude.json`? For `axon remove`: are they sure, given what's in the folder? If they say yes, pipe the answer in, like `echo y | axon remove <name>`.
+- **To say what happened in a project, read its journal.** Each line has its date and time. If the user wants the latest, run `axon journal ask`, wait a minute, then read it again.
 - **Use full paths for code folders.** If the user gives only a name, find the folder and check it with them.
 - **`running` means the session's program is open, not that it's connected.** If the user can't reach a project that shows as `running`, look at the end of `~/.axon/<name>/logs/axon.log`.
 - **Updating or restarting Axon disconnects every session for a moment**, including this one. Say so before you do it.
