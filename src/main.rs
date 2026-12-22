@@ -1,14 +1,17 @@
 mod add_folder;
 mod command;
+mod handoff;
 mod hook;
 mod install;
 mod journal;
 mod json_file;
 mod manager;
 mod new;
+mod nightly;
 mod paths;
 mod project;
 mod prompt;
+mod records;
 mod remove;
 mod service;
 mod settings;
@@ -29,11 +32,14 @@ const USAGE: &str = "usage: axon [command]
   axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
   axon add-folder <name> <folder>...
                                  give a project more code folders
-  axon off <name>                stop a project's session and keep it off
+  axon off <name> [--handoff]    stop a project's session and keep it off, with a handoff first if you like
   axon on <name>                 turn a project back on
   axon remove <name>             delete a project's folder in ~/.axon, after asking
   axon journal [name]            show what Claude noted down, for one project or all
   axon journal ask [name]        ask running sessions to add a line now
+  axon handoff <name>            swap a project's conversation for a fresh one that knows where it stopped
+  axon nightly on [HH:MM]        do that for every project with new work, every night (03:00 if not given)
+  axon nightly off               stop doing that
   axon manager on|off            keep a session running for managing Axon by chatting with Claude
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
   axon update                    get the newest Axon from GitHub";
@@ -61,6 +67,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["new", name, folders @ ..] => new::run(&paths, name, folders),
         ["add-folder", name, folders @ ..] => add_folder::run(&paths, name, folders),
         ["off", name] => switch::off(&paths, name),
+        ["off", name, "--handoff"] => switch::off_after_handoff(&paths, name),
         ["on", name] => switch::on(&paths, name),
         ["remove", name] => remove::run(&paths, name),
         ["journal"] => journal::show_all(&paths),
@@ -68,7 +75,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["journal", "ask", name] => journal::ask(&paths, Some(name)),
         ["journal", "add", text] => journal::add(&paths, text),
         ["journal", name] => journal::show(&paths, name),
-        // Only Claude Code runs this.
+        ["handoff", name] => handoff::run(&paths, name),
+        ["nightly", "on"] => nightly::on(&paths, None),
+        ["nightly", "on", time] => nightly::on(&paths, Some(time)),
+        ["nightly", "off"] => nightly::off(&paths),
+        // Only Claude runs these.
+        ["handoff-save"] => handoff::save(&paths),
         ["hook", moment] => hook::run(&paths, moment),
         ["manager", "on"] => manager::on(&paths),
         ["manager", "off"] => manager::off(&paths),
@@ -102,10 +114,13 @@ fn list(paths: &Paths) -> Result<(), String> {
         eprintln!("{problem}");
     }
     for p in &found.projects {
-        let state = if supervisor::is_running(paths, &p.dir) {
-            "running"
-        } else if found.turned_off.contains(&p.name) {
+        let is_running = supervisor::is_running(paths, &p.dir);
+        let state = if !is_running && found.turned_off.contains(&p.name) {
             "off"
+        } else if handoff::is_under_way(&p.dir) {
+            "handing off"
+        } else if is_running {
+            "running"
         } else {
             "not running"
         };

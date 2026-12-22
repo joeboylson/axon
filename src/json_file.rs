@@ -39,6 +39,12 @@ pub fn edit(
     Ok(true)
 }
 
+/// Writes a whole JSON file, whatever was in it.
+pub fn replace(path: &Path, value: &Value) -> Result<(), String> {
+    write_whole(path, &format!("{value}\n"))
+        .map_err(|e| format!("can't write {}: {e}", path.display()))
+}
+
 /// Returns `map[key]` as an object, creating it if it's missing. `path` is
 /// only used in the error message.
 pub fn object<'a>(

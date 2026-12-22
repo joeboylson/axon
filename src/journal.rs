@@ -1,26 +1,24 @@
 //! `axon journal`: short progress lines that Claude writes as it works, so the
 //! next session, the manager and the user can see what happened.
 
-use crate::hook;
+use crate::hook::{self, Request};
 use crate::paths::Paths;
 use crate::project::{self, MANAGER, PROJECT_VARIABLE, find_dir};
+use crate::records;
 use crate::supervisor;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const LONGEST_LINE: usize = 80;
-
-fn file(dir: &Path) -> PathBuf {
-    dir.join("journal.md")
-}
 
 /// Adds a line to the journal of the project this session belongs to.
 pub fn add(paths: &Paths, text: &str) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE)
         .map_err(|_| "only a session started by Axon can add to a journal".to_string())?;
     let dir = find_dir(paths, &name)?;
+    records::move_old(&dir)?;
     add_line(&dir, text)?;
     // Claude Code sets this for the commands it runs.
     if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
@@ -41,24 +39,22 @@ fn add_line(dir: &Path, text: &str) -> Result<(), String> {
             "that's {length} characters, and a journal entry can have {LONGEST_LINE}. Shorten it"
         ));
     }
-    let path = file(dir);
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .and_then(|mut file| file.write_all(format!("{}  {text}\n", now()?).as_bytes()))
+    let path = records::journal(dir);
+    fs::create_dir_all(records::dir(dir))
+        .and_then(|_| OpenOptions::new().create(true).append(true).open(&path))
+        .and_then(|mut file| file.write_all(format!("{}  {text}\n", now("%F %H:%M")?).as_bytes()))
         .map_err(|e| format!("can't write {}: {e}", path.display()))
 }
 
 /// The local date and time. Rust can't tell the time zone by itself.
-fn now() -> std::io::Result<String> {
-    let output = Command::new("date").arg("+%F %H:%M").output()?;
+pub fn now(format: &str) -> std::io::Result<String> {
+    let output = Command::new("date").arg(format!("+{format}")).output()?;
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// The last `count` lines, or nothing if there's no journal yet.
 pub fn last_lines(dir: &Path, count: usize) -> Result<String, String> {
-    let path = file(dir);
+    let path = records::journal(dir);
     let text = match fs::read_to_string(&path) {
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
         other => other.map_err(|e| format!("can't read {}: {e}", path.display()))?,
@@ -99,7 +95,7 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
     let mut asked = false;
     for project in projects {
         if supervisor::is_running(paths, &project.dir) {
-            hook::ask(&project.dir)?;
+            hook::ask(&project.dir, Request::Journal)?;
             println!("✔ asked {}", project.name);
             asked = true;
         } else {

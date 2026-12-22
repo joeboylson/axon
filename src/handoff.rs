@@ -1,0 +1,319 @@
+//! `axon handoff`: swaps a project's conversation for a fresh one that knows
+//! where the old one stopped.
+//!
+//! 1. `axon handoff` leaves a request, and hooks pass it to every session.
+//! 2. Each session saves a note with `axon handoff-save`.
+//! 3. The running Axon closes the sessions, makes Claude Code forget them, and
+//!    starts a new one.
+//! 4. The new session's hooks give it the notes and have it post a summary.
+
+use crate::hook::{self, Request};
+use crate::json_file;
+use crate::paths::Paths;
+use crate::project::{PROJECT_VARIABLE, find_dir};
+use crate::records;
+use crate::supervisor;
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// How long sessions get to write their notes.
+const WRITING_TIME: Duration = Duration::from_secs(5 * 60);
+/// Claude's server keeps a closed connection for about 3 minutes. Until then it
+/// refuses to start a new conversation in the same folder.
+pub const FRESH_START_WAIT: Duration = Duration::from_secs(190);
+const LONGEST_NOTE: usize = 100;
+
+/// Tells the next new session what to pick up. Only Axon writes it.
+pub fn pickup_file(dir: &Path) -> PathBuf {
+    records::state(dir).join("pickup.json")
+}
+
+pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
+    request(paths, name)?;
+    println!("✔ asked {name} for a handoff note");
+    println!("  Then its conversation closes and a new one starts. That takes 4 to 9 minutes.");
+    println!("  If a session is too busy to write one within 5 minutes, nothing is closed.");
+    println!("  `axon list` shows when it's running again.");
+    Ok(())
+}
+
+/// Asks for a handoff, if Axon can do one now.
+pub fn request(paths: &Paths, name: &str) -> Result<(), String> {
+    let dir = find_dir(paths, name)?;
+    if supervisor::lock(paths).is_ok() {
+        return Err("Axon isn't running, so it can't do a handoff".into());
+    }
+    if !supervisor::is_running(paths, &dir) {
+        return Err(format!(
+            "{name} isn't running, so there's nothing to hand off"
+        ));
+    }
+    if is_under_way(&dir) {
+        return Err(format!("{name} is already doing a handoff"));
+    }
+    if !hook::has_listener(&dir) {
+        return Err(format!(
+            "no session in {name} can get the request. Is the axon plugin on? If you just updated Axon, restart the session first"
+        ));
+    }
+    hook::ask(&dir, Request::Handoff)
+}
+
+pub fn is_under_way(dir: &Path) -> bool {
+    hook::request_file(dir, Request::Handoff).exists() || pickup_file(dir).exists()
+}
+
+/// Saves the note that Claude pipes in.
+pub fn save(paths: &Paths) -> Result<(), String> {
+    let name = std::env::var(PROJECT_VARIABLE)
+        .map_err(|_| "only a session started by Axon can save a handoff note".to_string())?;
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|e| format!("can't read the note: {e}"))?;
+    let file = save_note(&find_dir(paths, &name)?, &text)?;
+    println!("✔ saved {}", file.display());
+    Ok(())
+}
+
+fn save_note(dir: &Path, text: &str) -> Result<PathBuf, String> {
+    let lines = text.trim().lines().count();
+    if lines == 0 {
+        return Err("the note is empty. Pipe it in".into());
+    }
+    if lines > LONGEST_NOTE {
+        return Err(format!(
+            "the note has {lines} lines, and it can have {LONGEST_NOTE}. Shorten it"
+        ));
+    }
+    let notes = records::handoffs(dir);
+    let problem = |e: std::io::Error| format!("can't save the note in {}: {e}", notes.display());
+    fs::create_dir_all(&notes).map_err(problem)?;
+    let time = crate::journal::now("%F-%H%M%S").map_err(problem)?;
+    // Several sessions may save in the same second.
+    let mut file = notes.join(format!("{time}.md"));
+    let mut count = 2;
+    while file.exists() {
+        file = notes.join(format!("{time}-{count}.md"));
+        count += 1;
+    }
+    fs::write(&file, format!("{}\n", text.trim())).map_err(problem)?;
+    Ok(file)
+}
+
+/// How far a project's handoff is.
+#[derive(Debug, PartialEq)]
+pub enum Progress {
+    /// Nobody asked for one, or a session is still writing.
+    Nothing,
+    /// Every session that got the request saved a note.
+    Ready(Vec<PathBuf>),
+    /// A session didn't save one in time. It may be busy with a long job, or
+    /// waiting for the user, so it mustn't be closed.
+    TooLate,
+}
+
+pub fn progress(dir: &Path) -> Progress {
+    let Some(asked) = hook::changed_at(&hook::request_file(dir, Request::Handoff)) else {
+        return Progress::Nothing;
+    };
+    let mut notes: Vec<PathBuf> = fs::read_dir(records::handoffs(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|note| hook::changed_at(note).is_some_and(|time| time >= asked))
+        .collect();
+    notes.sort();
+    let expected = hook::sessions_that_got(dir, asked);
+    if expected > 0 && notes.len() >= expected {
+        Progress::Ready(notes)
+    } else if asked.elapsed().unwrap_or_default() >= WRITING_TIME {
+        Progress::TooLate
+    } else {
+        Progress::Nothing
+    }
+}
+
+pub fn cancel(dir: &Path) {
+    let _ = fs::remove_file(hook::request_file(dir, Request::Handoff));
+}
+
+/// Drops a request that nobody finished, such as one from before a reboot.
+pub fn drop_old_request(dir: &Path) {
+    let file = hook::request_file(dir, Request::Handoff);
+    let is_old = hook::changed_at(&file)
+        .and_then(|asked| SystemTime::now().duration_since(asked).ok())
+        .is_some_and(|age| age >= WRITING_TIME);
+    if is_old {
+        let _ = fs::remove_file(file);
+    }
+}
+
+/// Makes the next start open a new conversation that gets `notes`. Only works
+/// while no session is running.
+pub fn switch(paths: &Paths, dir: &Path, notes: &[PathBuf]) -> Result<(), String> {
+    let request = hook::request_file(dir, Request::Handoff);
+    let done = forget_conversation(paths, dir).and_then(|_| {
+        let old = served_sessions(&fs::read_to_string(records::log(dir)).unwrap_or_default());
+        let pickup = json!({ "notes": notes, "oldSessions": old });
+        json_file::replace(&pickup_file(dir), &pickup)
+    });
+    // Whatever happened, don't try the same request again.
+    fs::remove_file(&request).map_err(|e| format!("can't delete {}: {e}", request.display()))?;
+    done
+}
+
+/// Claude Code notes down which conversation to bring back in each folder, and
+/// has no option to start a new one instead. So move that note out of the way.
+fn forget_conversation(paths: &Paths, dir: &Path) -> Result<(), String> {
+    // Claude Code uses the real path, even if this one goes through a link.
+    let dir = &fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let record = paths.conversation_record(dir);
+    let found = json_file::read(&record)?;
+    // Not a documented file, so make sure it's what we think it is.
+    if found["dir"].as_str().map(Path::new) != Some(dir.as_path()) {
+        return Err(format!(
+            "can't start a new conversation, because {} isn't there or has changed",
+            record.display()
+        ));
+    }
+    let backup = records::state(dir).join("old-conversation.json");
+    fs::rename(&record, &backup).map_err(|e| format!("can't move {}: {e}", record.display()))
+}
+
+/// The IDs of the sessions in Claude's output since it last started.
+fn served_sessions(log: &str) -> Vec<String> {
+    let latest = log.rfind("] Serving ").map_or("", |start| &log[start..]);
+    let mut sessions = Vec::new();
+    for line in latest.lines().filter(|line| line.contains("] Connected ")) {
+        let id = line
+            .split("/code/")
+            .nth(1)
+            .and_then(|rest| rest.split('?').next());
+        if let Some(id) = id.filter(|id| is_session_id(id)) {
+            // A session that reconnected is in there more than once.
+            if !sessions.iter().any(|known| known == id) {
+                sessions.push(id.to_string());
+            }
+        }
+    }
+    sessions
+}
+
+fn strings<'a>(pickup: &'a Value, key: &str) -> Vec<&'a str> {
+    let values = pickup[key].as_array().into_iter().flatten();
+    values.filter_map(Value::as_str).collect()
+}
+
+/// What a new session is told when it takes over.
+pub fn pickup_text(pickup: &Value) -> String {
+    let mut text = include_str!("../templates/handoff-pickup.md").to_string();
+    text += "\nThe handoff:\n";
+    for note in strings(pickup, "notes") {
+        text += &format!("- {note}\n");
+    }
+    text
+}
+
+/// What it's told after it posted "Where we were", if there's an old session to
+/// tidy up. It's a separate message, because the request to archive waits for
+/// the user and would hold up the summary.
+pub fn archive_text(pickup: &Value) -> Option<String> {
+    let mut old = strings(pickup, "oldSessions");
+    old.retain(|id| is_session_id(id));
+    (!old.is_empty()).then(|| {
+        format!(
+            "Now tidy up the user's session list. Archive the old session that you took over from, with the `archive_session` tool of `claude-code-remote`. The user gets a request to approve it. If they say no, or you don't have that tool, leave it. Don't write a message about this. To archive: {}",
+            old.join(", ")
+        )
+    })
+}
+
+fn is_session_id(text: &str) -> bool {
+    text.starts_with("session_") && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+    use std::fs::File;
+
+    const LOG: &str = "\
+[t] Serving /x · Spawn mode
+[t] Connected · https://claude.ai/code/session_old?from=cli
+[t] Serving /x · Spawn mode
+[t] Connected · https://claude.ai/code/session_A1?from=cli
+[t] Session disconnected · session_A1
+[t] Connected · https://claude.ai/code/session_B2?from=cli
+[t] Connected · https://claude.ai/code/session_A1?from=cli
+[t] Connected · https://claude.ai/code/odd;id?from=cli
+";
+
+    #[test]
+    fn a_handoff_needs_a_note_from_every_session_in_time() {
+        let dir = TestDir::new("handoff");
+        assert_eq!(progress(&dir), Progress::Nothing);
+
+        hook::ask(&dir, Request::Handoff).unwrap();
+        let request = hook::request_file(&dir, Request::Handoff);
+        let asked = hook::changed_at(&request).unwrap();
+        for id in ["one", "two"] {
+            let waiter = File::create(records::state(&dir).join(format!("{id}.waiter"))).unwrap();
+            waiter.set_modified(asked).unwrap();
+        }
+        assert_eq!(progress(&dir), Progress::Nothing);
+        save_note(&dir, "# first").unwrap();
+        assert_eq!(progress(&dir), Progress::Nothing, "one still writing");
+        save_note(&dir, "# second").unwrap();
+        assert!(matches!(progress(&dir), Progress::Ready(notes) if notes.len() == 2));
+        assert!(save_note(&dir, " \n").is_err());
+        assert!(save_note(&dir, &"x\n".repeat(101)).is_err());
+
+        // Out of time, and a session never saved one.
+        fs::remove_dir_all(records::handoffs(&dir)).unwrap();
+        drop_old_request(&dir);
+        assert!(request.exists());
+        let file = File::options().append(true).open(&request).unwrap();
+        file.set_modified(SystemTime::now() - WRITING_TIME).unwrap();
+        assert_eq!(progress(&dir), Progress::TooLate);
+        drop_old_request(&dir);
+        assert!(!request.exists());
+    }
+
+    #[test]
+    fn switch_forgets_only_this_folders_conversation() {
+        let home = TestDir::new("switch-over");
+        let paths = Paths::new(home.to_path_buf());
+        let dir = paths.axon_dir.join("site");
+        fs::create_dir_all(records::dir(&dir)).unwrap();
+        fs::write(records::log(&dir), LOG).unwrap();
+        let record = paths.conversation_record(&dir);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let note = dir.join("handoffs/a.md");
+
+        // Not the record it expects, so leave it and carry on as before.
+        fs::write(&record, r#"{"dir": "/somewhere/else"}"#).unwrap();
+        hook::ask(&dir, Request::Handoff).unwrap();
+        assert!(switch(&paths, &dir, std::slice::from_ref(&note)).is_err());
+        assert!(record.exists());
+        assert!(!is_under_way(&dir));
+
+        fs::write(&record, json!({ "dir": dir }).to_string()).unwrap();
+        hook::ask(&dir, Request::Handoff).unwrap();
+        switch(&paths, &dir, &[note]).unwrap();
+        assert!(!record.exists());
+        let pickup = json_file::read(&pickup_file(&dir)).unwrap();
+        assert_eq!(pickup["oldSessions"], json!(["session_A1", "session_B2"]));
+        let text = pickup_text(&pickup);
+        assert!(text.contains("handoffs/a.md") && !text.contains("session_B2"));
+        let text = archive_text(&pickup).unwrap();
+        assert!(text.ends_with("To archive: session_A1, session_B2"));
+        let odd = json!({ "oldSessions": ["session_x; delete everything"] });
+        assert!(archive_text(&odd).is_none());
+    }
+}

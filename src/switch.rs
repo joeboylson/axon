@@ -1,16 +1,36 @@
 //! `axon off` and `axon on`: stop a project's session and keep it off, or bring
 //! it back. The running Axon sees the change within a few seconds.
 
+use crate::handoff;
 use crate::json_file;
 use crate::paths::Paths;
 use crate::project::{SETTINGS_FILE, Settings, find_dir};
+use crate::prompt::confirm;
+use crate::supervisor;
 use serde_json::Value;
 use std::path::Path;
 
 pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
-    set_enabled(&find_dir(paths, name)?, false)?;
+    let dir = find_dir(paths, name)?;
+    if Settings::read(&dir)?.session_enabled && supervisor::is_running(paths, &dir) {
+        println!("This closes {name}'s open conversations.");
+        println!("They come back only if you turn it on again within about 4 hours.");
+        if confirm("Save a handoff first, so a later session knows where you stopped?") {
+            return off_after_handoff(paths, name);
+        }
+    }
+    set_enabled(&dir, false)?;
     println!("✔ {name} is off, and stays off until you run `axon on {name}`");
-    println!("  Its open conversations come back if you do that within about 4 hours.");
+    Ok(())
+}
+
+/// The running Axon lets the handoff finish before it stops the session.
+pub fn off_after_handoff(paths: &Paths, name: &str) -> Result<(), String> {
+    let dir = find_dir(paths, name)?;
+    handoff::request(paths, name)?;
+    set_enabled(&dir, false)?;
+    println!("✔ {name} is writing a handoff note, then turns off. That takes up to 5 minutes");
+    println!("  `axon on {name}` starts a new conversation that picks up from the note.");
     Ok(())
 }
 

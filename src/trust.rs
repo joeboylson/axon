@@ -24,15 +24,25 @@ pub fn is_trusted(claude_json: &Path, dir: &Path) -> Result<bool, String> {
             ));
         }
     };
-    match projects.get(&key(dir)) {
-        None => Ok(false),
-        Some(Value::Object(project)) => Ok(project.get(KEY) == Some(&Value::Bool(true))),
-        Some(_) => Err(format!(
-            "the entry for {} in {} isn't an object",
-            dir.display(),
-            claude_json.display()
-        )),
+    // Trusting a folder also covers the ones inside it.
+    for folder in dir.ancestors() {
+        match projects.get(&key(folder)) {
+            None => {}
+            Some(Value::Object(project)) => {
+                if project.get(KEY) == Some(&Value::Bool(true)) {
+                    return Ok(true);
+                }
+            }
+            Some(_) => {
+                return Err(format!(
+                    "the entry for {} in {} isn't an object",
+                    folder.display(),
+                    claude_json.display()
+                ));
+            }
+        }
     }
+    Ok(false)
 }
 
 /// Sets `projects["<dir>"].hasTrustDialogAccepted` to true, and changes
@@ -68,6 +78,9 @@ mod tests {
         assert!(!is_trusted(&claude_json, project).unwrap());
         mark(&claude_json, project).unwrap();
         assert!(is_trusted(&claude_json, project).unwrap());
+        assert!(is_trusted(&claude_json, &project.join("inside")).unwrap());
+        assert!(!is_trusted(&claude_json, project.parent().unwrap()).unwrap());
+        assert!(!is_trusted(&claude_json, Path::new("/home/you/.axon/site2")).unwrap());
 
         let value: Value =
             serde_json::from_str(&fs::read_to_string(&claude_json).unwrap()).unwrap();

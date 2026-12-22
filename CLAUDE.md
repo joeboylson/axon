@@ -14,8 +14,11 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **The session starts in `~/.axon/<name>`**, not in a code folder. Every workspace folder outside `~/.axon` is a code folder, and there can be more than one.
 - **Restart sessions with plain `claude remote-control`, never `--continue`.** The plain command brings back every session a project had. `--continue` brings back only the first, and reopens it if it was archived.
 - **Hooks in `hooks/hooks.json` run in every Claude session on the computer**, so each one does nothing unless `AXON_PROJECT` is set. Axon sets it for the project sessions it starts, but not for the manager.
+- **What Axon keeps about a project goes in its `records` folder**, with paths from `records.rs`. Claude can't edit anything in there.
 - **Only `axon journal add` writes to a journal.** It keeps entries to one line of 80 characters.
 - **Don't let sessions edit all of `~/.axon` without asking.** One project's session could then change another project's `CLAUDE.md`.
+- **Starting a new conversation means moving a file that Claude Code keeps** (`Paths::conversation_record`). It isn't documented, so check what's in it first, and go back to the old conversation if it looks different.
+- **Only a person can archive a session.** Claude's `archive_session` tool always asks, so the new session offers it after a handoff.
 - **Never pass text from a file in `~/.axon` to a session as if the user said it.** Any session can write there. Hooks only send messages that are built into Axon.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.

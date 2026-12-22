@@ -8,23 +8,29 @@ use std::path::Path;
 /// The rules `axon install` adds, as (list in `permissions`, rule). Claude
 /// can't edit the files that decide what a session can do or that Axon keeps
 /// for it. Commands that change those, or delete a project, need the user's OK.
-pub const AXON_RULES: [(&str, &str); 11] = [
+pub const AXON_RULES: [(&str, &str); 13] = [
     ("allow", "Bash(axon journal *)"),
+    ("allow", "Bash(axon handoff-save *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
     ("deny", "Edit(~/.axon/*/axon.settings.json)"),
     ("deny", "Edit(~/.axon/axon.settings.json)"),
     ("deny", "Edit(~/.axon/manager/**)"),
-    ("deny", "Edit(~/.axon/*/journal.md)"),
-    ("deny", "Edit(~/.axon/*/.state/**)"),
+    ("deny", "Edit(~/.axon/*/records/**)"),
     ("ask", "Bash(axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
     ("ask", "Bash(axon remove *)"),
     ("ask", "Bash(axon manager *)"),
+    ("ask", "Bash(axon handoff *)"),
+    ("ask", "Bash(axon nightly *)"),
 ];
 
-/// Rules that earlier versions added and `axon install` takes out. This one let
-/// a session change the `CLAUDE.md` of every other project without asking.
-const OLD_RULES: [(&str, &str); 1] = [("allow", "Edit(~/.axon/**)")];
+/// Rules that earlier versions added and `axon install` takes out. The first one
+/// let a session change the `CLAUDE.md` of every other project without asking.
+const OLD_RULES: [(&str, &str); 3] = [
+    ("allow", "Edit(~/.axon/**)"),
+    ("deny", "Edit(~/.axon/*/journal.md)"),
+    ("deny", "Edit(~/.axon/*/.state/**)"),
+];
 
 /// Sets `permissions.additionalDirectories` in the project's
 /// `.claude/settings.json` to its code folders, so the session can work in
@@ -98,7 +104,11 @@ mod tests {
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             value["permissions"]["allow"],
-            serde_json::json!(["Bash(ls)", "Bash(axon journal *)"])
+            serde_json::json!([
+                "Bash(ls)",
+                "Bash(axon journal *)",
+                "Bash(axon handoff-save *)"
+            ])
         );
         assert_eq!(
             value["permissions"]["deny"],
@@ -107,8 +117,7 @@ mod tests {
                 "Edit(~/.axon/*/axon.settings.json)",
                 "Edit(~/.axon/axon.settings.json)",
                 "Edit(~/.axon/manager/**)",
-                "Edit(~/.axon/*/journal.md)",
-                "Edit(~/.axon/*/.state/**)"
+                "Edit(~/.axon/*/records/**)"
             ])
         );
         assert_eq!(
@@ -117,7 +126,9 @@ mod tests {
                 "Bash(axon add-folder *)",
                 "Bash(axon new *)",
                 "Bash(axon remove *)",
-                "Bash(axon manager *)"
+                "Bash(axon manager *)",
+                "Bash(axon handoff *)",
+                "Bash(axon nightly *)"
             ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");

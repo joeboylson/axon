@@ -1,4 +1,5 @@
 use crate::json_file;
+use crate::nightly;
 use crate::paths::Paths;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -52,16 +53,34 @@ impl Settings {
 }
 
 /// What `~/.axon/axon.settings.json` can hold.
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct GlobalSettings {
     /// Whether Axon keeps the manager session running.
     pub manager_session_enabled: bool,
+    /// Whether projects get a handoff and a fresh session every night.
+    pub nightly_restart_enabled: bool,
+    /// When, in local time, like `03:00`.
+    pub nightly_restart_time: String,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        GlobalSettings {
+            manager_session_enabled: false,
+            nightly_restart_enabled: false,
+            nightly_restart_time: "03:00".into(),
+        }
+    }
 }
 
 impl GlobalSettings {
     pub fn read(paths: &Paths) -> Result<Self, String> {
-        read_settings(&paths.global_settings())
+        let file = paths.global_settings();
+        let settings: Self = read_settings(&file)?;
+        nightly::parse_time(&settings.nightly_restart_time)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(settings)
     }
 }
 

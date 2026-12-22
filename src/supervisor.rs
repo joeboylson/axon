@@ -1,19 +1,21 @@
+use crate::handoff::{self, Progress};
+use crate::hook::{self, Request};
+use crate::nightly;
 use crate::paths::Paths;
-use crate::project::{self, Found, Project};
+use crate::project::{self, Found, GlobalSettings, Project};
+use crate::records;
 use crate::settings;
 use crate::trust;
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Each session's output, inside the project's own folder.
-const LOG_FILE: &str = "logs/axon.log";
-
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+const CHECK_NIGHTLY_EVERY: Duration = Duration::from_secs(30);
 /// A session that stops sooner than this counts as a failed start.
 const QUICK_EXIT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(5);
@@ -44,6 +46,9 @@ struct Session {
     /// Set once the project is removed or turned off: when to force its session
     /// to stop.
     stop_by: Option<Instant>,
+    /// Set while the session closes for a handoff: the notes to pass on, and
+    /// when to force it.
+    handing_off: Option<(Vec<PathBuf>, Instant)>,
 }
 
 /// The disk and inode number, which stay the same for as long as a folder
@@ -93,13 +98,22 @@ pub fn lock(paths: &Paths) -> Result<File, String> {
 /// Keeps one `claude remote-control` session running per project, and picks up
 /// projects as they're added to or removed from `~/.axon`. Never returns.
 pub fn run(paths: &Paths) -> ! {
-    let claude_json = paths.claude_json();
     let machine = fs::read_to_string(paths.machine_name()).unwrap_or_default();
     let mut supervisor = Supervisor::default();
+    // Not right away, since no session is running yet and it would find nothing
+    // to do for the whole night.
+    let mut next_nightly_check = Instant::now() + CHECK_NIGHTLY_EVERY;
     loop {
+        // Settings it can't read are already reported below.
+        if Instant::now() >= next_nightly_check && GlobalSettings::read(paths).is_ok() {
+            next_nightly_check = Instant::now() + CHECK_NIGHTLY_EVERY;
+            if let Err(e) = nightly::run_if_due(paths) {
+                eprintln!("nightly restart: {e}");
+            }
+        }
         supervisor.update(project::load_all(paths));
         for session in &mut supervisor.sessions {
-            session.check(&claude_json, &machine);
+            session.check(paths, &machine);
         }
         supervisor.sessions.retain(|s| !s.is_finished());
         thread::sleep(CHECK_EVERY);
@@ -136,7 +150,7 @@ impl Supervisor {
             };
             if removed {
                 session.stop("project removed");
-            } else if turned_off.contains(&session.project.name) {
+            } else if turned_off.contains(&session.project.name) && !session.is_handing_off() {
                 session.stop("turned off");
             }
         }
@@ -169,6 +183,7 @@ impl Session {
             failures: 0,
             waiting_for_trust: false,
             stop_by: None,
+            handing_off: None,
         }
     }
 
@@ -179,6 +194,10 @@ impl Session {
         }
         self.stop_by = Some(Instant::now() + STOP_WAIT);
         self.say(&format!("{reason}, stopping its session"));
+        self.ask_to_stop();
+    }
+
+    fn ask_to_stop(&self) {
         if let Some(child) = &self.child {
             // Rust can only force a program to stop. `kill` asks it to, which
             // lets Claude disconnect cleanly. If this fails, STOP_WAIT covers it.
@@ -191,19 +210,23 @@ impl Session {
         self.stop_by.is_some() && self.child.is_none()
     }
 
-    fn check(&mut self, claude_json: &Path, machine: &str) {
+    fn check(&mut self, paths: &Paths, machine: &str) {
+        self.check_handoff();
         match &mut self.child {
             None => {
                 if self.stop_by.is_none()
                     && Instant::now() >= self.next_start
-                    && self.is_trusted(claude_json)
+                    && self.is_trusted(&paths.claude_json())
                 {
                     self.start(machine);
                 }
             }
             Some(child) => match child.try_wait() {
                 Ok(None) => {
-                    if self.stop_by.is_some_and(|time| Instant::now() >= time) {
+                    let force_at = self
+                        .stop_by
+                        .or(self.handing_off.as_ref().map(|(_, time)| *time));
+                    if force_at.is_some_and(|time| Instant::now() >= time) {
                         let _ = child.kill();
                     }
                 }
@@ -211,12 +234,54 @@ impl Session {
                     self.child = None;
                     if self.stop_by.is_some() {
                         self.say(&format!("stopped ({status})"));
+                    } else if let Some((notes, _)) = self.handing_off.take() {
+                        self.start_fresh(paths, &notes);
                     } else {
                         self.stopped(&status.to_string());
                     }
                 }
                 Err(e) => self.say(&format!("can't check session: {e}")),
             },
+        }
+    }
+
+    /// Whether it's still writing its notes or closing with them.
+    fn is_handing_off(&self) -> bool {
+        self.child.is_some() && hook::request_file(&self.project.dir, Request::Handoff).exists()
+    }
+
+    /// Closes the session once its handoff notes are ready.
+    fn check_handoff(&mut self) {
+        if self.child.is_none() || self.stop_by.is_some() || self.handing_off.is_some() {
+            return;
+        }
+        match handoff::progress(&self.project.dir) {
+            Progress::Nothing => {}
+            Progress::Ready(notes) => {
+                self.say("got its handoff, closing");
+                self.handing_off = Some((notes, Instant::now() + STOP_WAIT));
+                self.ask_to_stop();
+            }
+            Progress::TooLate => {
+                self.say("got no handoff in time, so its conversation stays open");
+                handoff::cancel(&self.project.dir);
+            }
+        }
+    }
+
+    fn start_fresh(&mut self, paths: &Paths, notes: &[PathBuf]) {
+        self.failures = 0;
+        match handoff::switch(paths, &self.project.dir, notes) {
+            Ok(()) => {
+                self.say("closed. The next start opens a new conversation, in about 3 minutes if it's on");
+                self.next_start = Instant::now() + handoff::FRESH_START_WAIT;
+            }
+            Err(e) => {
+                self.say(&format!(
+                    "handoff failed, going back to the old conversation: {e}"
+                ));
+                self.next_start = Instant::now();
+            }
         }
     }
 
@@ -241,16 +306,20 @@ impl Session {
             Ok(id) => self.folder = Some(id),
             Err(e) => return self.failed(&format!("can't open its folder: {e}")),
         }
+        if let Err(e) = records::move_old(&self.project.dir) {
+            return self.failed(&e);
+        }
+        handoff::drop_old_request(&self.project.dir);
         if let Err(e) = settings::sync(&self.project) {
             return self.failed(&e);
         }
         let log = match self.open_log() {
             Ok(log) => log,
-            Err(e) => return self.failed(&format!("can't open {LOG_FILE}: {e}")),
+            Err(e) => return self.failed(&format!("can't open its log: {e}")),
         };
         let log_for_errors = match log.try_clone() {
             Ok(copy) => copy,
-            Err(e) => return self.failed(&format!("can't write to {LOG_FILE}: {e}")),
+            Err(e) => return self.failed(&format!("can't write to its log: {e}")),
         };
 
         // A plain start brings back every session this project had. Don't use
@@ -303,7 +372,7 @@ impl Session {
     }
 
     fn open_log(&self) -> std::io::Result<File> {
-        let path = self.project.dir.join(LOG_FILE);
+        let path = records::log(&self.project.dir);
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -369,10 +438,30 @@ mod tests {
         supervisor.update(project::load_all(&paths));
         assert!(supervisor.sessions[0].stop_by.is_some());
 
+        // One that's writing a handoff may finish before it's turned off.
+        let settings = two.join(project::SETTINGS_FILE);
+        supervisor.sessions.clear();
+        fs::remove_dir_all(axon_dir.join("old")).unwrap();
+        supervisor.update(project::load_all(&paths));
+        supervisor.sessions[0].child = Some(Command::new("sleep").arg("5").spawn().unwrap());
+        fs::write(&settings, r#"{"sessionEnabled": false}"#).unwrap();
+        hook::ask(&two, Request::Handoff).unwrap();
+        supervisor.update(project::load_all(&paths));
+        assert!(supervisor.sessions[0].stop_by.is_none());
+        fs::remove_file(hook::request_file(&two, Request::Handoff)).unwrap();
+        supervisor.update(project::load_all(&paths));
+        assert!(supervisor.sessions[0].stop_by.is_some());
+        supervisor.sessions[0]
+            .child
+            .as_mut()
+            .unwrap()
+            .wait()
+            .unwrap();
+        fs::remove_file(&settings).unwrap();
+
         // One that's off gets no session, and turning it on adds it again.
         supervisor.sessions.clear();
         let off = two.join(project::SETTINGS_FILE);
-        fs::remove_dir_all(axon_dir.join("old")).unwrap();
         supervisor.update(project::load_all(&paths));
         fs::write(&off, r#"{"sessionEnabled": false}"#).unwrap();
         let workspace = two.join(project::WORKSPACE_FILE);

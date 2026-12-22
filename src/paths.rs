@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Every file and folder outside this repo that Axon reads or writes.
 pub struct Paths {
@@ -23,6 +23,11 @@ impl Paths {
         self.axon_dir.join(crate::project::SETTINGS_FILE)
     }
 
+    /// Its time is that of the last nightly restart.
+    pub fn last_nightly(&self) -> PathBuf {
+        self.axon_dir.join(".last-nightly")
+    }
+
     /// Where the manager session runs.
     pub fn manager_dir(&self) -> PathBuf {
         self.axon_dir.join(crate::project::MANAGER)
@@ -41,6 +46,20 @@ impl Paths {
     /// Claude Code's own state file. It records which folders are trusted.
     pub fn claude_json(&self) -> PathBuf {
         self.home.join(".claude.json")
+    }
+
+    /// Where Claude Code notes which conversation `claude remote-control` should
+    /// bring back in `dir`. It names the folder after the path.
+    pub fn conversation_record(&self, dir: &Path) -> PathBuf {
+        let name: String = dir
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        self.home
+            .join(".claude/projects")
+            .join(name)
+            .join("bridge-pointer.json")
     }
 
     /// The systemd service that runs Axon in the background.

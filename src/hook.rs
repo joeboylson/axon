@@ -2,9 +2,12 @@
 //! starts (see `hooks/hooks.json`). It shows new sessions the journal, makes
 //! Claude keep it up to date, and passes on requests to idle sessions.
 
+use crate::handoff;
 use crate::journal;
+use crate::json_file;
 use crate::paths::Paths;
 use crate::project::{PROJECT_VARIABLE, Settings, find_dir};
+use crate::records;
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::Read;
@@ -19,14 +22,44 @@ const REMIND_EVERY: Duration = Duration::from_secs(5 * 60);
 /// limit, a line that can't be saved would keep Claude busy forever.
 const MOST_REFUSALS: usize = 3;
 
-const REQUEST_FILE: &str = "journal-request";
-const REQUEST: &str = "The user asked through Axon for a journal entry. Add one now with `axon journal add`, saying where things stand. Then carry on with what you were doing, if anything.";
+const JOURNAL_REQUEST: &str = "The user asked through Axon for a journal entry. Add one now with `axon journal add`, saying where things stand. Then carry on with what you were doing, if anything.";
+
+/// Sent to a new session that takes over, so it speaks first.
+const PICKUP_REQUEST: &str = "Axon started this session to take over from an earlier one. Follow the pickup steps you were given at the start: read the handoff, check the real state, and post \"Where we were\" now.";
+
+/// What a session can be asked to do while it's idle. The messages are built in,
+/// and only the request file's time matters. Passing on text from a file would
+/// let one session give another one orders.
+#[derive(Clone, Copy)]
+pub enum Request {
+    Journal,
+    Handoff,
+}
+
+impl Request {
+    const ALL: [Request; 2] = [Request::Journal, Request::Handoff];
+
+    fn message(self) -> &'static str {
+        match self {
+            Request::Journal => JOURNAL_REQUEST,
+            Request::Handoff => include_str!("../templates/handoff-request.md"),
+        }
+    }
+}
+
+pub fn request_file(dir: &Path, request: Request) -> PathBuf {
+    records::state(dir).join(match request {
+        Request::Journal => "journal-request",
+        Request::Handoff => "handoff-request",
+    })
+}
 
 const HOW_TO: &str = "Axon keeps a journal for this project. Run `axon journal add \"<text>\"` when you finish something, when the user decides something, or when you get stuck. Each entry is one line of at most 80 characters that makes sense on its own, like \"fixed the login redirect, tests pass\". Don't use backticks, dollar signs or double quotes in it, because the shell would act on them. Don't mention these entries to the user unless they ask.";
 
 pub fn run(paths: &Paths, moment: &str) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE).map_err(|_| "not an Axon session".to_string())?;
     let dir = find_dir(paths, &name)?;
+    records::move_old(&dir)?;
     let mut input = String::new();
     std::io::stdin()
         .read_to_string(&mut input)
@@ -59,6 +92,10 @@ struct SessionState {
     reminded: PathBuf,
     /// Its time is that of the session's last journal line, or of its start.
     noted: PathBuf,
+    /// There while a new session still has to post where the old one stopped.
+    pickup: PathBuf,
+    /// There from then until it's told to archive the old one.
+    tidy: PathBuf,
 }
 
 impl SessionState {
@@ -67,34 +104,46 @@ impl SessionState {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(format!("\"{id}\" isn't a session ID"));
         }
-        let state = state_dir(dir);
+        let state = records::state(dir);
         fs::create_dir_all(&state).map_err(|e| format!("can't create {}: {e}", state.display()))?;
         Ok(SessionState {
             waiter: state.join(format!("{id}.waiter")),
             refusals: state.join(format!("{id}.refusals")),
             reminded: state.join(format!("{id}.reminded")),
             noted: state.join(format!("{id}.noted")),
+            pickup: state.join(format!("{id}.pickup")),
+            tidy: state.join(format!("{id}.tidy")),
         })
     }
 }
 
-fn state_dir(dir: &Path) -> PathBuf {
-    dir.join(".state")
+/// Asks every session of a project for something.
+pub fn ask(dir: &Path, request: Request) -> Result<(), String> {
+    let state = records::state(dir);
+    fs::create_dir_all(&state).map_err(|e| format!("can't create {}: {e}", state.display()))?;
+    touch(&request_file(dir, request))
 }
 
-/// Asks every session of a project for a journal line. Only the file's time
-/// matters. Its text is never passed on, or one session could use it to give
-/// another one orders.
-pub fn ask(dir: &Path) -> Result<(), String> {
-    let state = state_dir(dir);
-    fs::create_dir_all(&state).map_err(|e| format!("can't create {}: {e}", state.display()))?;
-    touch(&state.join(REQUEST_FILE))
+/// How many sessions were passed the request made at `asked`.
+pub fn sessions_that_got(dir: &Path, asked: SystemTime) -> usize {
+    fs::read_dir(records::state(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|file| file.extension().is_some_and(|kind| kind == "waiter"))
+        .filter(|waiter| changed_at(waiter).is_some_and(|time| time == asked))
+        .count()
 }
 
 /// Deletes what other sessions left behind if they ended more than a day ago.
 /// This session's own files may be getting used right now by its `wait` hook.
 fn clean_up(dir: &Path, session: &SessionState) {
-    for file in fs::read_dir(state_dir(dir)).into_iter().flatten().flatten() {
+    for file in fs::read_dir(records::state(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let waiter = file.path();
         let is_old = changed_at(&waiter)
             .and_then(|time| time.elapsed().ok())
@@ -103,7 +152,7 @@ fn clean_up(dir: &Path, session: &SessionState) {
             waiter != session.waiter && waiter.extension().is_some_and(|kind| kind == "waiter");
         // A session that's still going keeps its file locked.
         if is_old && is_waiter && File::open(&waiter).is_ok_and(|f| f.try_lock().is_ok()) {
-            for kind in ["waiter", "refusals", "reminded", "noted"] {
+            for kind in ["waiter", "refusals", "reminded", "noted", "pickup", "tidy"] {
                 let _ = fs::remove_file(waiter.with_extension(kind));
             }
         }
@@ -112,14 +161,23 @@ fn clean_up(dir: &Path, session: &SessionState) {
 
 fn start(dir: &Path, session: &SessionState) -> Result<Value, String> {
     clean_up(dir, session);
-    if !session.noted.exists() {
+    let is_new = !session.noted.exists();
+    if is_new {
         touch(&session.noted)?;
     }
+    // Only one new session can get it, since only one can move the file.
+    let takes_over = is_new && fs::rename(handoff::pickup_file(dir), &session.pickup).is_ok();
     let lines = journal::last_lines(dir, 20)?;
     let context = if lines.is_empty() {
         HOW_TO.to_string()
     } else {
         format!("{HOW_TO}\n\nThe latest entries, which may be out of date:\n{lines}")
+    };
+    let context = if takes_over {
+        let pickup = json_file::read(&session.pickup)?;
+        format!("{}\n{context}", handoff::pickup_text(&pickup))
+    } else {
+        context
     };
     Ok(context_for("SessionStart", &context))
 }
@@ -182,17 +240,46 @@ fn wait(dir: &Path, session: &SessionState) -> Result<(), String> {
     let Some(waiter) = become_waiter(session)? else {
         return Ok(());
     };
-    let request = state_dir(dir).join(REQUEST_FILE);
     let claude = parent_id();
     // Once Claude is gone, this program gets another parent.
     while parent_id() == claude {
-        if is_new_request(&waiter, &request)? {
-            eprintln!("{REQUEST}");
+        let message = match takeover_message(session)? {
+            Some(message) => Some(message),
+            None => next_request(&waiter, dir)?.map(|request| request.message().to_string()),
+        };
+        if let Some(message) = message {
+            eprintln!("{message}");
             std::process::exit(2);
         }
         thread::sleep(CHECK_EVERY);
     }
     Ok(())
+}
+
+/// What a session that takes over is told next: first to post the summary, and
+/// once that reply is finished, to archive the old session.
+fn takeover_message(session: &SessionState) -> Result<Option<String>, String> {
+    if fs::rename(&session.pickup, &session.tidy).is_ok() {
+        return Ok(Some(PICKUP_REQUEST.to_string()));
+    }
+    if !session.tidy.exists() {
+        return Ok(None);
+    }
+    let pickup = json_file::read(&session.tidy)?;
+    fs::remove_file(&session.tidy)
+        .map_err(|e| format!("can't delete {}: {e}", session.tidy.display()))?;
+    Ok(handoff::archive_text(&pickup))
+}
+
+/// Whether any session of the project is waiting for requests.
+pub fn has_listener(dir: &Path) -> bool {
+    fs::read_dir(records::state(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|file| file.extension().is_some_and(|kind| kind == "waiter"))
+        .any(|waiter| File::open(waiter).is_ok_and(|file| file.try_lock().is_err()))
 }
 
 /// Locks the session's waiter file, or returns nothing if another program is
@@ -215,27 +302,29 @@ fn become_waiter(session: &SessionState) -> Result<Option<File>, String> {
     Ok(Some(waiter))
 }
 
-/// Whether there's a request this session hasn't had yet. Says so only once.
-fn is_new_request(waiter: &File, request: &Path) -> Result<bool, String> {
+/// The oldest request this session hasn't had yet. Returns each one only once.
+fn next_request(waiter: &File, dir: &Path) -> Result<Option<Request>, String> {
     let problem = |e: std::io::Error| format!("can't check for requests: {e}");
     let last = waiter
         .metadata()
         .and_then(|meta| meta.modified())
         .map_err(problem)?;
-    match changed_at(request) {
-        Some(asked) if asked > last => {
-            waiter.set_modified(asked).map_err(problem)?;
-            Ok(true)
-        }
-        _ => Ok(false),
+    let next = Request::ALL
+        .into_iter()
+        .filter_map(|request| Some((changed_at(&request_file(dir, request))?, request)))
+        .filter(|(asked, _)| *asked > last)
+        .min_by_key(|(asked, _)| *asked);
+    if let Some((asked, _)) = next {
+        waiter.set_modified(asked).map_err(problem)?;
     }
+    Ok(next.map(|(_, request)| request))
 }
 
 fn context_for(event: &str, context: &str) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": context } })
 }
 
-fn changed_at(file: &Path) -> Option<SystemTime> {
+pub fn changed_at(file: &Path) -> Option<SystemTime> {
     fs::metadata(file).ok()?.modified().ok()
 }
 
@@ -303,34 +392,62 @@ mod tests {
     #[test]
     fn each_session_gets_a_request_once() {
         let dir = TestDir::new("request");
-        let request = state_dir(&dir).join(REQUEST_FILE);
-        let request_at = |seconds: u64| {
-            ask(&dir).unwrap();
-            let file = File::options().append(true).open(&request).unwrap();
+        let request_at = |request: Request, seconds: u64| {
+            ask(&dir, request).unwrap();
+            let path = request_file(&dir, request);
+            let file = File::options().append(true).open(path).unwrap();
             let time = SystemTime::now() + Duration::from_secs(seconds);
             file.set_modified(time).unwrap();
         };
+        let next = |waiter: &File| next_request(waiter, &dir).unwrap();
         let one = SessionState::new(&dir, "one").unwrap();
         let two = SessionState::new(&dir, "two").unwrap();
 
-        ask(&dir).unwrap();
+        ask(&dir, Request::Journal).unwrap();
         thread::sleep(Duration::from_millis(20));
         let waiter = become_waiter(&one).unwrap().unwrap();
         assert!(become_waiter(&one).unwrap().is_none(), "two waiters");
-        assert!(!is_new_request(&waiter, &request).unwrap(), "too old");
+        assert!(has_listener(&dir));
+        assert!(next(&waiter).is_none(), "too old");
 
-        request_at(5);
-        assert!(is_new_request(&waiter, &request).unwrap());
-        assert!(!is_new_request(&waiter, &request).unwrap(), "asked twice");
+        request_at(Request::Journal, 5);
+        assert!(matches!(next(&waiter), Some(Request::Journal)));
+        assert!(next(&waiter).is_none(), "asked twice");
 
-        // One that arrives while nobody is waiting isn't lost.
+        // Requests that arrive while nobody is waiting aren't lost.
         drop(waiter);
-        request_at(10);
+        assert!(!has_listener(&dir));
+        request_at(Request::Handoff, 10);
+        request_at(Request::Journal, 15);
         let waiter = become_waiter(&one).unwrap().unwrap();
-        assert!(is_new_request(&waiter, &request).unwrap());
+        assert!(matches!(next(&waiter), Some(Request::Handoff)));
+        assert!(matches!(next(&waiter), Some(Request::Journal)));
+        assert!(next(&waiter).is_none());
 
         let other = become_waiter(&two).unwrap().unwrap();
-        assert!(is_new_request(&other, &request).unwrap());
+        assert!(next(&other).is_some());
+    }
+
+    #[test]
+    fn only_one_new_session_takes_over() {
+        let dir = TestDir::new("takeover");
+        let open = |id: &str| {
+            let session = SessionState::new(&dir, id).unwrap();
+            let context = start(&dir, &session).unwrap().to_string();
+            (session, context.contains("Where we were"))
+        };
+        assert!(!open("old").1);
+        let pickup = json!({"notes": ["n.md"], "oldSessions": ["session_1"]});
+        json_file::replace(&handoff::pickup_file(&dir), &pickup).unwrap();
+        assert!(!open("old").1, "the old session took its own handoff");
+        let (new, takes_over) = open("new");
+        assert!(takes_over && new.pickup.exists());
+        assert!(!open("newer").1);
+
+        let next = || takeover_message(&new).unwrap().unwrap_or_default();
+        assert_eq!(next(), PICKUP_REQUEST);
+        assert!(next().contains("session_1"));
+        assert_eq!(next(), "");
     }
 
     #[test]
