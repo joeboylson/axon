@@ -354,7 +354,15 @@ fn become_waiter(dir: &Path, session: &SessionState) -> Result<Option<File>, Str
         .append(true)
         .open(&session.waiter)
         .map_err(problem)?;
-    if waiter.try_lock().is_err() {
+    // `has_listener` locks it for an instant too, so try more than once.
+    let is_free = || {
+        let is_locked = waiter.try_lock().is_err();
+        if is_locked {
+            thread::sleep(Duration::from_millis(20));
+        }
+        !is_locked
+    };
+    if !(0..5).any(|_| is_free()) {
         return Ok(None);
     }
     // Requests from before this session aren't for it, except a handoff that's
@@ -486,7 +494,12 @@ mod tests {
 
         // Requests that arrive while nobody is waiting aren't lost.
         drop(waiter);
-        assert!(!has_listener(&dir));
+        // A program that another test is starting can hold on to it for a moment.
+        let is_gone = |_| {
+            thread::sleep(Duration::from_millis(20));
+            !has_listener(&dir)
+        };
+        assert!((0..100).any(is_gone));
         request_at(Request::Handoff, 10);
         request_at(Request::Journal, 15);
         let waiter = become_waiter(&dir, &one).unwrap().unwrap();
