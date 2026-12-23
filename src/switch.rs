@@ -2,12 +2,16 @@
 //! it back. The running Axon sees the change within a few seconds.
 
 use crate::handoff;
+use crate::hook::{self, Request};
 use crate::json_file;
 use crate::paths::Paths;
 use crate::process;
-use crate::project::{SETTINGS_FILE, Settings, find_dir};
+use crate::project::{self, SETTINGS_FILE, Settings, find_dir};
 use crate::prompt::confirm;
+use crate::supervisor;
+use crate::trust;
 use serde_json::Value;
+use std::fs;
 use std::path::Path;
 
 pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
@@ -19,27 +23,56 @@ pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
             return off_after_handoff(paths, name);
         }
     }
-    // One that's still being written would hold this up.
+    // One that's still being written isn't wanted any more.
     handoff::cancel(&dir);
     set_enabled(&dir, false)?;
     println!("✔ {name} is off, and stays off until you run `axon on {name}`");
+    if process::is_served(&dir) && supervisor::lock(paths).is_ok() {
+        println!("  But Axon isn't running, so nothing closes the session that's open now.");
+        println!("  Stop its `claude remote-control` yourself.");
+    }
     Ok(())
 }
 
-/// The running Axon lets the handoff finish before it stops the session.
+/// The running Axon turns the project off once the handoff is done.
 pub fn off_after_handoff(paths: &Paths, name: &str) -> Result<(), String> {
     let dir = find_dir(paths, name)?;
-    handoff::request(paths, name)?;
-    set_enabled(&dir, false)?;
-    println!("✔ {name} is writing a handoff note, then turns off. That takes up to 5 minutes");
-    println!("  If a session is too busy to write one, nothing is closed and {name} stays on.");
+    Settings::read(&dir)?;
+    if handoff::pickup_file(&dir).exists() {
+        // The note is saved and the conversation is closed already.
+        set_enabled(&dir, false)?;
+        println!("✔ {name} just did a handoff, so it's off now");
+    } else {
+        // One that's still being written will do.
+        if !hook::request_file(&dir, Request::Handoff).exists() {
+            handoff::request(paths, name).map_err(|e| format!("{e}. {name} is still on"))?;
+        }
+        let file = handoff::off_file(&dir);
+        fs::write(&file, "").map_err(|e| format!("can't write {}: {e}", file.display()))?;
+        println!("✔ {name} is writing a handoff note, then turns off. That takes up to 5 minutes");
+        println!("  If a session is too busy to write one, nothing is closed and {name} stays on.");
+    }
     println!("  `axon on {name}` starts a new conversation that picks up from the note.");
     Ok(())
 }
 
 pub fn on(paths: &Paths, name: &str) -> Result<(), String> {
-    set_enabled(&find_dir(paths, name)?, true)?;
-    println!("✔ {name} is on");
+    let dir = find_dir(paths, name)?;
+    set_enabled(&dir, true)?;
+    let found = project::load_all(paths)?;
+    if !found.projects.iter().any(|project| project.name == name) {
+        println!("{name} is on, but can't start until its problem is fixed. See `axon list`.");
+    } else if !trust::is_trusted(&paths.claude_json(), &dir)? {
+        println!("{name} is on, but can't start until Claude Code trusts its folder.");
+        println!(
+            "  Run `claude` once in {} and accept the prompt.",
+            dir.display()
+        );
+    } else if supervisor::lock(paths).is_ok() {
+        println!("✔ {name} is on, and starts when Axon does. Axon isn't running now.");
+    } else {
+        println!("✔ {name} is on");
+    }
     Ok(())
 }
 
@@ -57,9 +90,7 @@ pub fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project;
     use crate::test_dir::TestDir;
-    use std::fs;
 
     #[test]
     fn off_and_on_change_only_the_named_project() {

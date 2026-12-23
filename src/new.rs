@@ -26,7 +26,12 @@ fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String
     if name == MANAGER {
         return Err("Axon keeps that name for its manager session, so pick another".into());
     }
-    let code_dirs = check_code_folders(paths, folders)?;
+    let mut code_dirs = Vec::new();
+    for dir in check_code_folders(paths, folders)? {
+        if !code_dirs.contains(&dir) {
+            code_dirs.push(dir);
+        }
+    }
 
     let dir = paths.axon_dir.join(name);
     if dir.exists() {
@@ -67,7 +72,7 @@ pub fn offer_trust(claude_json: &Path, dir: &Path) -> Result<(), String> {
             println!("Dry run: this would set, in {},", claude_json.display());
             println!(
                 "  projects[\"{}\"].hasTrustDialogAccepted = true",
-                dir.display()
+                trust::key(dir)
             );
             if confirm("Make that change?") {
                 trust::mark(claude_json, dir)?;
@@ -113,7 +118,7 @@ mod tests {
         let paths = Paths::new(root.to_path_buf());
         let code = root.join("code");
         fs::create_dir_all(&code).unwrap();
-        let folders = [code.to_str().unwrap()];
+        let folders = [code.to_str().unwrap(); 2];
 
         create(&paths, "site", &folders).unwrap();
         let found = project::load_all(&paths).unwrap();
@@ -123,6 +128,14 @@ mod tests {
         assert_eq!(
             found.projects[0].code_dirs,
             [fs::canonicalize(&code).unwrap()]
+        );
+
+        let dir = paths.axon_dir.join("site");
+        let text = fs::read_to_string(dir.join(WORKSPACE_FILE)).unwrap();
+        let workspace: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            workspace["folders"][0],
+            json!({"name": "axon config", "path": dir})
         );
 
         // A code folder on a drive that isn't connected stays in the list.

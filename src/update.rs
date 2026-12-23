@@ -14,8 +14,11 @@ pub fn run() -> Result<(), String> {
     // Cargo leaves the program alone if there's nothing newer on GitHub.
     command::run(&["cargo", "install", "--locked", "--git", REPO])?;
     if changed_at() == before {
-        println!("✔ nothing newer for {}", axon.display());
-        println!("  If the last update didn't finish, run `axon install`.");
+        println!("✔ nothing newer. {} is the same as before", axon.display());
+        println!(
+            "  If the last update didn't finish, or Cargo installed a new one somewhere else,"
+        );
+        println!("  run `axon install` with that one.");
         return Ok(());
     }
 

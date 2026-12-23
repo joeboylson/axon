@@ -5,7 +5,8 @@
 
 use crate::json_file;
 use serde_json::Value;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const KEY: &str = "hasTrustDialogAccepted";
 
@@ -25,8 +26,8 @@ pub fn is_trusted(claude_json: &Path, dir: &Path) -> Result<bool, String> {
         }
     };
     // Trusting a folder also covers the ones inside it.
-    for folder in dir.ancestors() {
-        match projects.get(&key(folder)) {
+    for folder in real_path(dir).ancestors() {
+        match projects.get(&folder.display().to_string()) {
             None => {}
             Some(Value::Object(project)) => {
                 if project.get(KEY) == Some(&Value::Bool(true)) {
@@ -56,15 +57,20 @@ pub fn mark(claude_json: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn key(dir: &Path) -> String {
-    dir.display().to_string()
+/// What Claude Code calls `dir`. It uses the real path, even if this one goes
+/// through a link.
+pub fn key(dir: &Path) -> String {
+    real_path(dir).display().to_string()
+}
+
+fn real_path(dir: &Path) -> PathBuf {
+    fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TestDir;
-    use std::fs;
 
     #[test]
     fn mark_trusts_only_the_one_folder() {
@@ -89,5 +95,22 @@ mod tests {
             serde_json::json!({"hasTrustDialogAccepted": false, "x": 1})
         );
         assert_eq!(value["zebra"], 1);
+    }
+
+    #[test]
+    fn a_linked_folder_goes_by_its_real_path() {
+        let dir = TestDir::new("trust-real");
+        let claude_json = dir.join(".claude.json");
+        let (real, link) = (dir.join("real"), dir.join("link"));
+        fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        mark(&claude_json, &link).unwrap();
+        assert!(is_trusted(&claude_json, &real).unwrap());
+        assert!(is_trusted(&claude_json, &link).unwrap());
+        assert!(
+            !fs::read_to_string(&claude_json)
+                .unwrap()
+                .contains("/link\"")
+        );
     }
 }

@@ -25,10 +25,12 @@ mod tests {
     fn finds_a_name_with_and_without_the_file() {
         let dir = TestDir::new("machine");
         let file = dir.join("hostname");
-        let asked = name(&file).expect("no name without the file");
-        assert!(!asked.contains(['.', '\n']), "{asked:?}");
-        fs::write(&file, "\n").unwrap();
-        assert_eq!(name(&file), Some(asked));
+        // Some computers don't have the `hostname` program.
+        if let Some(asked) = name(&file) {
+            assert!(!asked.contains(['.', '\n']), "{asked:?}");
+            fs::write(&file, "\n").unwrap();
+            assert_eq!(name(&file), Some(asked));
+        }
         fs::write(&file, "laptop\n").unwrap();
         assert_eq!(name(&file).as_deref(), Some("laptop"));
     }

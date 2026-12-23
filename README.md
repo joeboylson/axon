@@ -20,7 +20,7 @@ axon install
 `axon install` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`, but not before `axon journal` or saving a handoff note. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
+2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before it changes a project's `CLAUDE.md` or `.claude` folder, and before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`, but not before `axon journal` or saving a handoff note. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
 3. installs the Claude Code plugin from GitHub, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a service that keeps Axon running after the terminal closes and starts it each time you log in. It uses systemd on Linux and launchd on a Mac, which come with the system
 5. if yes, and on Linux only, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`). Say yes on a computer you use over SSH, or Axon stops when you log out
@@ -65,7 +65,7 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 | `axon install` | sets up everything Axon needs, safe to run again |
 | `axon update` | gets the newest version from GitHub |
 
-If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running. Stop those too before you start Axon again, or every project gets a second session.
+If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running. Stop those too before you start Axon again. Until then it leaves those projects alone, so that none gets a second session.
 
 Only one Axon runs at a time. A second one stops with a message instead of starting every session twice.
 
@@ -96,7 +96,7 @@ Each project is a folder inside `~/.axon`:
 - **The folder name is the project name**, and Axon names the Claude session after it and your computer, like `[axon:laptop] site`.
 - **Every project folder has an `axon.code-workspace` file.** It is a normal VS Code workspace file, so you can open the project in VS Code too.
 - **The session starts in this folder**, not in the code folders. Its `CLAUDE.md` tells Claude to do the work in the code folders.
-- **Axon writes `.claude/settings.json`** in this folder before each start. It sets `permissions.additionalDirectories` to the code folders so Claude can work in them, and leaves every other setting alone.
+- **Axon writes `.claude/settings.json`** in this folder before each start. It sets `permissions.additionalDirectories` to the code folders so Claude can work in them. It also adds a rule that makes Claude ask before it runs `axon off`, and leaves every other setting alone.
 - **`records` holds what Axon keeps**: `axon.log` (what the sessions print), `journal.log`, `handoffs/`, and `state/`, which Axon uses itself.
 - **`axon.settings.json` holds Axon's settings for the project**, if it has any.
 - **The folder can hold other files** besides these. `axon remove` deletes those too.
@@ -156,14 +156,14 @@ This works through the Claude Code plugin, and only in sessions that Axon starts
 
 A long conversation gets slow and costly. `axon handoff <name>` swaps it for a fresh one:
 
-1. Claude checks the real state and saves a note in `~/.axon/<name>/records/handoffs/`. Every open session in the project has to. If one doesn't manage it within 5 minutes, for example because it's busy with a long job, nothing is closed.
+1. Claude checks the real state and saves a note in `~/.axon/<name>/records/handoffs/`. Every open session in the project has to. If one doesn't manage it within 5 minutes, for example because it's busy with a long job, or if you keep using it after its note, nothing is closed.
 2. Axon closes the conversation and starts a new one. The project can't be reached for about 3 minutes, because Claude's server holds on to the old connection for that long.
 3. The new session reads the note, checks what changed since, and posts "Where we were".
 4. After that, it asks to archive the old conversation. Claude Code always asks you for that, so it takes one tap. Until then the old one stays in your list, offline.
 
 Anything a session runs in the background stops when it closes.
 
-**Every night:** `axon nightly on 03:00` does this for every project that has new journal lines since its last handoff. If the computer is asleep at that time, it still happens up to an hour later. If you turn it on less than an hour after the time you set, it starts right away. `axon nightly off` stops it, and it's off unless you turn it on.
+**Every night:** `axon nightly on 03:00` does this for every project that has new journal lines since its last handoff. If the computer is asleep at that time, it still happens up to an hour later. If you turn it on just after the time you set, it starts the next night. `axon nightly off` stops it, and it's off unless you turn it on.
 
 ## The manager
 
@@ -250,6 +250,7 @@ templates/
 src/                 each file starts with what it does
 tests/
   hook.rs            runs the real program the way Claude Code does
+  supervisor.rs      runs the real Axon with a stand-in for Claude
   mac-service.sh     tries the background service on a Mac, only on GitHub
 .github/workflows/   runs the checks on Linux and macOS
 ```

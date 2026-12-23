@@ -6,7 +6,9 @@ use crate::paths::Paths;
 use std::fs;
 use std::path::Path;
 
-pub use system::{CAN_START_AT_BOOT, FILE, LOG, RESTART, STATUS, is_enabled, start_at_boot};
+pub use system::{
+    CAN_START_AT_BOOT, FILE, LOG, RESTART, STATUS, is_enabled, is_running, start_at_boot,
+};
 
 /// Sets Axon up to run in the background, and starts it. Safe to run again: it
 /// restarts Axon so changes take effect.
@@ -15,6 +17,14 @@ pub fn install(paths: &Paths) -> Result<(), String> {
     // Services start with a bare PATH, so pass on this one, which can find
     // `claude`.
     let path = clean_path(&std::env::var("PATH").unwrap_or_default(), &paths.home);
+    if !path
+        .split(':')
+        .any(|dir| Path::new(dir).join("claude").is_file())
+    {
+        return Err(
+            "can't find `claude` in your PATH, so no session could start. Nothing changed".into(),
+        );
+    }
     system::install(paths, &axon.display().to_string(), &path)
 }
 
@@ -48,7 +58,22 @@ mod system {
             .is_ok_and(|status| status.success())
     }
 
+    pub fn is_running() -> bool {
+        Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", NAME])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// Quotes a value for a service file, where some characters mean something.
+    pub fn quote(text: &str) -> String {
+        let text = text.replace('\\', r"\\").replace('"', "\\\"");
+        format!("\"{}\"", text.replace('%', "%%"))
+    }
+
     pub fn install(paths: &Paths, axon: &str, path: &str) -> Result<(), String> {
+        let axon = quote(axon);
+        let path = quote(&format!("PATH={path}"));
         let text = format!(
             "[Unit]
 Description=Axon: keeps a Claude Code session running for each project in ~/.axon
@@ -57,7 +82,7 @@ Description=Axon: keeps a Claude Code session running for each project in ~/.axo
 ExecStart={axon}
 Restart=on-failure
 RestartSec=5
-Environment=\"PATH={path}\"
+Environment={path}
 
 [Install]
 WantedBy=default.target
@@ -126,6 +151,17 @@ mod system {
         ))
     }
 
+    pub fn is_running() -> bool {
+        let output = domain().ok().and_then(|domain| {
+            let service = format!("{domain}/{LABEL}");
+            let args = ["print", &service];
+            Command::new("launchctl").args(args).output().ok()
+        });
+        output.is_some_and(|output| {
+            String::from_utf8_lossy(&output.stdout).contains("state = running")
+        })
+    }
+
     pub fn is_enabled() -> bool {
         domain().is_ok_and(|domain| launchctl(&["print", &format!("{domain}/{LABEL}")]).is_ok())
     }
@@ -145,6 +181,9 @@ mod system {
             .any(|name| std::env::var_os(name).is_some());
         let is_same = std::fs::read_to_string(&file).is_ok_and(|old| old == text);
         if is_enabled() && (is_same || in_session) {
+            if !is_same {
+                println!("Run `axon install` in a terminal too, to update the service's settings.");
+            }
             return launchctl(&["kickstart", "-k", &service]);
         }
 
@@ -215,6 +254,15 @@ mod tests {
         assert_eq!(
             clean_path(path, Path::new("/h")),
             "/h/bin:/usr/bin:/h/.claude/local:/h/.claudette"
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn quote_keeps_special_characters_as_they_are() {
+        assert_eq!(
+            system::quote(r#"PATH=/a b:/50%:/c"d\e"#),
+            r#""PATH=/a b:/50%%:/c\"d\\e""#
         );
     }
 }

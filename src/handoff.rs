@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime};
 const WRITING_TIME: Duration = Duration::from_secs(5 * 60);
 /// Claude's server keeps a closed connection for about 3 minutes. Until then it
 /// refuses to start a new conversation in the same folder.
-pub const FRESH_START_WAIT: Duration = Duration::from_secs(190);
+const FRESH_START_WAIT: Duration = Duration::from_secs(190);
 const LONGEST_NOTE: usize = 100;
 
 /// Tells the next new session what to pick up. Only Axon writes it.
@@ -71,13 +71,19 @@ pub fn is_under_way(dir: &Path) -> bool {
 pub fn save(paths: &Paths) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE)
         .map_err(|_| "only a session started by Axon can save a handoff note".to_string())?;
+    let dir = find_dir(paths, &name)?;
     let session = process::own_session()
-        .ok_or("can't tell which session this is, so the note wasn't saved")?;
+        .filter(|session| process::sessions_in(&dir).contains(session))
+        .ok_or_else(|| format!("this isn't a session of {name}, so the note wasn't saved"))?;
     let mut text = String::new();
     std::io::stdin()
         .read_to_string(&mut text)
         .map_err(|e| format!("can't read the note: {e}"))?;
-    let file = save_note(&find_dir(paths, &name)?, session, &text)?;
+    let file = save_note(&dir, session, &text)?;
+    // The note says it all, so don't ask for a journal line on top.
+    if let Ok(id) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+        hook::mark_noted(&dir, &id)?;
+    }
     println!("✔ saved {}", file.display());
     Ok(())
 }
@@ -108,7 +114,7 @@ fn save_note(dir: &Path, session: u32, text: &str) -> Result<PathBuf, String> {
 pub enum Progress {
     /// Nobody asked for one, or a session is still writing.
     Nothing,
-    /// Every open session saved a note.
+    /// Every open session saved a note, and did nothing since.
     Ready(Vec<PathBuf>),
     /// A session didn't save one in time. It may be busy with a long job, or
     /// waiting for the user, so it mustn't be closed.
@@ -127,16 +133,20 @@ pub fn progress(dir: &Path) -> Progress {
         .filter(|note| hook::changed_at(note).is_some_and(|time| time >= asked))
         .collect();
     notes.sort();
+    // A session that did something after its note is in use again.
     let has_note = |session: &u32| {
         let end = format!("-{session}.md");
+        let active = hook::changed_at(&hook::active_file(dir, *session));
         notes
             .iter()
-            .any(|note| note.to_string_lossy().ends_with(&end))
+            .filter(|note| note.to_string_lossy().ends_with(&end))
+            .filter_map(|note| hook::changed_at(note))
+            .any(|saved| active.is_none_or(|active| saved >= active))
     };
     let sessions = process::sessions_in(dir);
     if !sessions.is_empty() && sessions.iter().all(has_note) {
         Progress::Ready(notes)
-    } else if asked.elapsed().unwrap_or_default() >= WRITING_TIME {
+    } else if is_old(asked) {
         Progress::TooLate
     } else {
         Progress::Nothing
@@ -145,31 +155,48 @@ pub fn progress(dir: &Path) -> Progress {
 
 pub fn cancel(dir: &Path) {
     let _ = fs::remove_file(hook::request_file(dir, Request::Handoff));
+    let _ = fs::remove_file(off_file(dir));
+}
+
+/// There if the project should be turned off once its handoff is done. Until
+/// then it stays on, so a restart in between doesn't lose the handoff.
+pub fn off_file(dir: &Path) -> PathBuf {
+    records::state(dir).join("off-after-handoff")
+}
+
+/// Whether the time to write notes is over. A request from the future means the
+/// clock was set back, so there's no telling.
+fn is_old(asked: SystemTime) -> bool {
+    asked.elapsed().map_or(true, |age| age >= WRITING_TIME)
 }
 
 /// Drops a request that nobody finished, such as one from before a reboot.
 pub fn drop_old_request(dir: &Path) {
-    let file = hook::request_file(dir, Request::Handoff);
-    let is_old = hook::changed_at(&file)
-        .and_then(|asked| SystemTime::now().duration_since(asked).ok())
-        .is_some_and(|age| age >= WRITING_TIME);
-    if is_old {
-        let _ = fs::remove_file(file);
+    let asked = hook::changed_at(&hook::request_file(dir, Request::Handoff));
+    if asked.is_none_or(is_old) {
+        cancel(dir);
     }
+}
+
+/// How much longer a project has to stay closed after a handoff, if at all.
+pub fn time_until_fresh_start(dir: &Path) -> Duration {
+    hook::changed_at(&pickup_file(dir))
+        .and_then(|closed| closed.elapsed().ok())
+        .map_or(Duration::ZERO, |age| FRESH_START_WAIT.saturating_sub(age))
 }
 
 /// Makes the next start open a new conversation that gets `notes`. Only works
 /// while no session is running.
 pub fn switch(paths: &Paths, dir: &Path, notes: &[PathBuf]) -> Result<(), String> {
-    let request = hook::request_file(dir, Request::Handoff);
-    let done = forget_conversation(paths, dir).and_then(|_| {
-        let old = served_sessions(&fs::read_to_string(records::log(dir)).unwrap_or_default());
-        let pickup = json!({ "notes": notes, "oldSessions": old });
-        json_file::replace(&pickup_file(dir), &pickup)
-    });
-    // Whatever happened, don't try the same request again.
-    fs::remove_file(&request).map_err(|e| format!("can't delete {}: {e}", request.display()))?;
-    done
+    // Whatever happens, don't try the same request again.
+    cancel(dir);
+    let old = served_sessions(&fs::read_to_string(records::log(dir)).unwrap_or_default());
+    let pickup = json!({ "notes": notes, "oldSessions": old });
+    // Forget the conversation last. If anything fails, it comes back.
+    json_file::replace(&pickup_file(dir), &pickup)?;
+    forget_conversation(paths, dir).inspect_err(|_| {
+        let _ = fs::remove_file(pickup_file(dir));
+    })
 }
 
 /// Claude Code notes down which conversation to bring back in each folder, and
@@ -274,6 +301,17 @@ mod tests {
         assert_eq!(progress(&dir), Progress::Nothing, "one still writing");
         save_note(&dir, two.id(), "# second").unwrap();
         assert!(matches!(progress(&dir), Progress::Ready(notes) if notes.len() == 3));
+
+        // The user carries on in one of them, which then has to stay open.
+        let active = hook::active_file(&dir, one.id());
+        let touch = |seconds: u64| {
+            let time = SystemTime::now() + Duration::from_secs(seconds);
+            File::create(&active).unwrap().set_modified(time).unwrap();
+        };
+        touch(1);
+        assert_eq!(progress(&dir), Progress::Nothing, "closed one in use");
+        fs::remove_file(&active).unwrap();
+        assert!(matches!(progress(&dir), Progress::Ready(_)));
         assert!(save_note(&dir, 1, " \n").is_err());
         assert!(save_note(&dir, 1, &"x\n".repeat(101)).is_err());
 
@@ -286,6 +324,9 @@ mod tests {
         let file = File::options().append(true).open(&request).unwrap();
         file.set_modified(SystemTime::now() - WRITING_TIME).unwrap();
         assert_eq!(progress(&dir), Progress::TooLate);
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        file.set_modified(future).unwrap();
+        assert_eq!(progress(&dir), Progress::TooLate, "the clock was set back");
         drop_old_request(&dir);
         assert!(!request.exists());
         stop(one);
@@ -309,11 +350,13 @@ mod tests {
         assert!(switch(&paths, &dir, std::slice::from_ref(&note)).is_err());
         assert!(record.exists());
         assert!(!is_under_way(&dir));
+        assert!(time_until_fresh_start(&dir).is_zero());
 
         fs::write(&record, json!({ "dir": dir }).to_string()).unwrap();
         hook::ask(&dir, Request::Handoff).unwrap();
         switch(&paths, &dir, &[note]).unwrap();
         assert!(!record.exists());
+        assert!(time_until_fresh_start(&dir) > Duration::from_secs(180));
         let pickup = json_file::read(&pickup_file(&dir)).unwrap();
         assert_eq!(pickup["oldSessions"], json!(["session_A1", "session_B2"]));
         let text = pickup_text(&pickup);

@@ -38,6 +38,7 @@ fn add(paths: &Paths, name: &str, folders: &[&str]) -> Result<Vec<String>, Strin
 
     let mut added = Vec::new();
     json_file::edit(&file, |root| {
+        added.clear();
         let list = root
             .get_mut("folders")
             .and_then(Value::as_array_mut)

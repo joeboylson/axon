@@ -1,10 +1,10 @@
 //! `axon`: keeps the sessions matched to `~/.axon`, and restarts any that stop.
 
 use crate::handoff::{self, Progress};
-use crate::hook::{self, Request};
 use crate::machine;
 use crate::nightly;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{self, Found, GlobalSettings, Project};
 use crate::records;
 use crate::service;
@@ -12,7 +12,7 @@ use crate::settings;
 use crate::switch;
 use crate::trust;
 use std::fs::{self, File, OpenOptions};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -73,6 +73,12 @@ fn session_name(machine: &str, project: &str) -> String {
     }
 }
 
+/// Says what Axon is doing. Unlike `eprintln!`, this doesn't crash when nobody
+/// can read it any more, which would leave every session without Axon.
+pub fn log(message: &str) {
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
+
 /// Makes sure only one Axon runs at a time, since two would start every session
 /// twice. The lock lasts until the returned file is closed.
 pub fn lock(paths: &Paths) -> Result<File, String> {
@@ -91,7 +97,7 @@ pub fn lock(paths: &Paths) -> Result<File, String> {
 /// projects as they're added to or removed from `~/.axon`. Never returns.
 pub fn run(paths: &Paths) -> ! {
     let machine = machine::name(&paths.machine_name()).unwrap_or_else(|| {
-        eprintln!("can't find this computer's name, so session names won't show it");
+        log("can't find this computer's name, so session names won't show it");
         String::new()
     });
     let mut supervisor = Supervisor::default();
@@ -103,7 +109,7 @@ pub fn run(paths: &Paths) -> ! {
         if Instant::now() >= next_nightly_check && GlobalSettings::read(paths).is_ok() {
             next_nightly_check = Instant::now() + CHECK_NIGHTLY_EVERY;
             if let Err(e) = nightly::run_if_due(paths) {
-                eprintln!("nightly restart: {e}");
+                log(&format!("nightly restart: {e}"));
             }
         }
         supervisor.update(project::load_all(paths));
@@ -129,7 +135,7 @@ impl Supervisor {
         });
         for problem in &problems {
             if !self.reported.contains(problem) {
-                eprintln!("{problem}");
+                log(problem);
             }
         }
         self.reported = problems;
@@ -145,7 +151,7 @@ impl Supervisor {
             };
             if removed {
                 session.stop("project removed");
-            } else if turned_off.contains(&session.project.name) && !session.is_handing_off() {
+            } else if turned_off.contains(&session.project.name) {
                 session.stop("turned off");
             }
         }
@@ -169,12 +175,14 @@ impl Supervisor {
 impl Session {
     fn new(project: Project) -> Self {
         let now = Instant::now();
+        // It may have been turned off and on again right after a handoff.
+        let wait = handoff::time_until_fresh_start(&project.dir);
         Session {
             project,
             child: None,
             folder: None,
             started_at: now,
-            next_start: now,
+            next_start: now + wait,
             failures: 0,
             waiting_for_trust: false,
             stop_by: None,
@@ -240,11 +248,6 @@ impl Session {
         }
     }
 
-    /// Whether it's still writing its notes or closing with them.
-    fn is_handing_off(&self) -> bool {
-        self.child.is_some() && hook::request_file(&self.project.dir, Request::Handoff).exists()
-    }
-
     /// Closes the session once its handoff notes are ready.
     fn check_handoff(&mut self) {
         if self.child.is_none() || self.stop_by.is_some() || self.handing_off.is_some() {
@@ -259,23 +262,23 @@ impl Session {
             }
             Progress::TooLate => {
                 handoff::cancel(&self.project.dir);
-                // `axon off --handoff` turned it off already, but closing it
-                // now would cut off whatever kept it from writing the note.
-                let result = switch::set_enabled(&self.project.dir, true);
                 self.say("got no handoff in time, so its conversation stays open and it stays on");
-                if let Err(e) = result {
-                    self.say(&e);
-                }
             }
         }
     }
 
     fn start_fresh(&mut self, paths: &Paths, notes: &[PathBuf]) {
         self.failures = 0;
+        if handoff::off_file(&self.project.dir).exists()
+            && let Err(e) = switch::set_enabled(&self.project.dir, false)
+        {
+            self.say(&format!("can't turn it off: {e}"));
+        }
         match handoff::switch(paths, &self.project.dir, notes) {
             Ok(()) => {
                 self.say("closed. The next start opens a new conversation, in about 3 minutes if it's on");
-                self.next_start = Instant::now() + handoff::FRESH_START_WAIT;
+                self.next_start =
+                    Instant::now() + handoff::time_until_fresh_start(&self.project.dir);
             }
             Err(e) => {
                 self.say(&format!(
@@ -306,6 +309,13 @@ impl Session {
         match folder_id(&self.project.dir) {
             Ok(id) => self.folder = Some(id),
             Err(e) => return self.failed(&format!("can't open its folder: {e}")),
+        }
+        // Left over from an Axon that died, or started by hand. Two in one
+        // folder get in each other's way, and Claude may archive conversations.
+        if process::is_served(&self.project.dir) {
+            return self.failed(
+                "another `claude remote-control` is already running in its folder. Stop that one first",
+            );
         }
         if let Err(e) = records::move_old(&self.project.dir) {
             return self.failed(&e);
@@ -385,7 +395,7 @@ impl Session {
     }
 
     fn say(&self, message: &str) {
-        eprintln!("[{}] {message}", self.project.name);
+        log(&format!("[{}] {message}", self.project.name));
     }
 }
 
@@ -443,26 +453,8 @@ mod tests {
         supervisor.update(project::load_all(&paths));
         assert!(supervisor.sessions[0].stop_by.is_some());
 
-        // One that's writing a handoff may finish before it's turned off.
-        let settings = two.join(project::SETTINGS_FILE);
         supervisor.sessions.clear();
         fs::remove_dir_all(axon_dir.join("old")).unwrap();
-        supervisor.update(project::load_all(&paths));
-        supervisor.sessions[0].child = Some(Command::new("sleep").arg("5").spawn().unwrap());
-        fs::write(&settings, r#"{"sessionEnabled": false}"#).unwrap();
-        hook::ask(&two, Request::Handoff).unwrap();
-        supervisor.update(project::load_all(&paths));
-        assert!(supervisor.sessions[0].stop_by.is_none());
-        fs::remove_file(hook::request_file(&two, Request::Handoff)).unwrap();
-        supervisor.update(project::load_all(&paths));
-        assert!(supervisor.sessions[0].stop_by.is_some());
-        supervisor.sessions[0]
-            .child
-            .as_mut()
-            .unwrap()
-            .wait()
-            .unwrap();
-        fs::remove_file(&settings).unwrap();
 
         // One that's off gets no session, and turning it on adds it again.
         supervisor.sessions.clear();
@@ -498,6 +490,16 @@ mod tests {
         });
         session.stopped("test");
         assert!(session.next_start > Instant::now());
+
+        // Each failure in a row waits longer, up to a limit.
+        let wait = |session: &Session| session.next_start - Instant::now();
+        let first = wait(&session);
+        session.stopped("test");
+        assert!(wait(&session) > first);
+        for _ in 0..70 {
+            session.stopped("test");
+        }
+        assert!(wait(&session) <= LONGEST_RETRY_WAIT);
 
         session.started_at = Instant::now() - QUICK_EXIT;
         session.stopped("test");

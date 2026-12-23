@@ -19,6 +19,10 @@ pub fn add(paths: &Paths, text: &str) -> Result<(), String> {
     let name = std::env::var(PROJECT_VARIABLE)
         .map_err(|_| "only a session started by Axon can add to a journal".to_string())?;
     let dir = find_dir(paths, &name)?;
+    // Another project's sessions would read the line as their own.
+    if process::own_session().is_some_and(|id| !process::sessions_in(&dir).contains(&id)) {
+        return Err(format!("this isn't a session of {name}"));
+    }
     records::move_old(&dir)?;
     add_line(&dir, text)?;
     // Claude Code sets this for the commands it runs.
@@ -32,7 +36,7 @@ pub fn add(paths: &Paths, text: &str) -> Result<(), String> {
 fn add_line(dir: &Path, text: &str) -> Result<(), String> {
     let text = text.trim();
     let length = text.chars().count();
-    if text.is_empty() || text.contains('\n') {
+    if text.is_empty() || text.contains(char::is_control) {
         return Err("a journal entry is one line of text".into());
     }
     if length > LONGEST_LINE {
@@ -95,12 +99,17 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
     }
     let mut asked = false;
     for project in projects {
-        if process::is_served(&project.dir) {
+        if !process::is_served(&project.dir) {
+            println!("  {} isn't running, so it wasn't asked", project.name);
+        } else if !hook::has_listener(&project.dir) {
+            println!(
+                "  {} can't get requests right now. Send it a message, or check that the axon plugin is on",
+                project.name
+            );
+        } else {
             hook::ask(&project.dir, Request::Journal)?;
             println!("✔ asked {}", project.name);
             asked = true;
-        } else {
-            println!("  {} isn't running, so it wasn't asked", project.name);
         }
     }
     if asked {
@@ -182,7 +191,14 @@ mod tests {
         assert_eq!(last_lines(&dir, 5).unwrap(), "");
         // 80 characters, though more than 80 bytes.
         add_line(&dir, &"é".repeat(80)).unwrap();
-        for bad in ["", "  ", "two\nlines", &"x".repeat(81)] {
+        for bad in [
+            "",
+            "  ",
+            "two\nlines",
+            "a\u{1b}[2J",
+            "a\rb",
+            &"x".repeat(81),
+        ] {
             assert!(add_line(&dir, bad).is_err(), "allowed {bad:?}");
         }
         add_line(&dir, "second").unwrap();

@@ -1,14 +1,16 @@
 //! The Claude Code settings Axon manages.
 
 use crate::json_file;
-use crate::project::Project;
-use serde_json::Value;
+use crate::project::{MANAGER, Project};
+use serde_json::{Map, Value};
 use std::path::Path;
 
 /// The rules `axon install` adds, as (list in `permissions`, rule). Claude
 /// can't edit the files that decide what a session can do or that Axon keeps
-/// for it. Commands that change those, or delete a project, need the user's OK.
-pub const AXON_RULES: [(&str, &str); 14] = [
+/// for it. Commands that change those, or delete a project, need the user's OK,
+/// also when Claude runs them by their full path. These don't start with `*axon`,
+/// because then a note that only mentions such a command would need an OK too.
+pub const AXON_RULES: [(&str, &str); 23] = [
     ("allow", "Bash(axon journal *)"),
     ("allow", "Bash(axon handoff-save *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
@@ -16,14 +18,24 @@ pub const AXON_RULES: [(&str, &str); 14] = [
     ("deny", "Edit(~/.axon/axon.settings.json)"),
     ("deny", "Edit(~/.axon/manager/**)"),
     ("deny", "Edit(~/.axon/*/records/**)"),
+    // Every session of the project follows these.
+    ("ask", "Edit(~/.axon/*/CLAUDE.md)"),
+    ("ask", "Edit(~/.axon/*/.claude/**)"),
     ("ask", "Bash(axon add-folder *)"),
+    ("ask", "Bash(*/axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
+    ("ask", "Bash(*/axon new *)"),
     ("ask", "Bash(axon remove *)"),
+    ("ask", "Bash(*/axon remove *)"),
     ("ask", "Bash(axon manager *)"),
+    ("ask", "Bash(*/axon manager *)"),
     ("ask", "Bash(axon handoff *)"),
+    ("ask", "Bash(*/axon handoff *)"),
     ("ask", "Bash(axon nightly *)"),
+    ("ask", "Bash(*/axon nightly *)"),
     // Or a session could stop itself from having to keep a journal.
     ("ask", "Bash(axon journal every *)"),
+    ("ask", "Bash(*/axon journal every *)"),
 ];
 
 /// Rules that earlier versions added and `axon install` takes out. The first one
@@ -34,12 +46,18 @@ const OLD_RULES: [(&str, &str); 3] = [
     ("deny", "Edit(~/.axon/*/.state/**)"),
 ];
 
+/// Rules for project sessions, so one can't close another without the user's OK.
+/// The manager may do that by itself, so these can't be in the user's settings.
+const PROJECT_RULES: [(&str, &str); 2] =
+    [("ask", "Bash(axon off *)"), ("ask", "Bash(*/axon off *)")];
+
 /// Sets `permissions.additionalDirectories` in the project's
 /// `.claude/settings.json` to its code folders, so the session can work in
-/// them. Axon owns that one list; every other setting in the file is kept.
+/// them. Also adds `PROJECT_RULES`. Axon owns that one list; every other setting
+/// in the file is kept.
 pub fn sync(project: &Project) -> Result<(), String> {
     let path = project.dir.join(".claude").join("settings.json");
-    let dirs = project
+    let dirs: Vec<Value> = project
         .code_dirs
         .iter()
         .map(|d| Value::String(d.display().to_string()))
@@ -47,7 +65,10 @@ pub fn sync(project: &Project) -> Result<(), String> {
 
     json_file::edit(&path, |root| {
         json_file::object(root, "permissions", &path)?
-            .insert("additionalDirectories".into(), Value::Array(dirs));
+            .insert("additionalDirectories".into(), Value::Array(dirs.clone()));
+        if project.name != MANAGER {
+            add_rules(root, &PROJECT_RULES, &path)?;
+        }
         Ok(())
     })?;
     Ok(())
@@ -63,30 +84,36 @@ pub fn add_axon_rules(user_settings: &Path) -> Result<bool, String> {
                 rules.retain(|rule| rule != old);
             }
         }
-        for (list, rule) in AXON_RULES {
-            let rules = permissions
-                .entry(list)
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .ok_or_else(|| {
-                    format!(
-                        "\"permissions.{list}\" in {} isn't a list",
-                        user_settings.display()
-                    )
-                })?;
-            let rule = Value::String(rule.into());
-            if !rules.contains(&rule) {
-                rules.push(rule);
-            }
-        }
-        Ok(())
+        add_rules(root, &AXON_RULES, user_settings)
     })
+}
+
+/// Adds each rule that isn't there yet.
+fn add_rules(
+    root: &mut Map<String, Value>,
+    new_rules: &[(&str, &str)],
+    path: &Path,
+) -> Result<(), String> {
+    let permissions = json_file::object(root, "permissions", path)?;
+    for (list, rule) in new_rules {
+        let rules = permissions
+            .entry(*list)
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or_else(|| format!("\"permissions.{list}\" in {} isn't a list", path.display()))?;
+        let rule = Value::String((*rule).into());
+        if !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TestDir;
+    use serde_json::json;
     use std::fs;
 
     #[test]
@@ -95,7 +122,7 @@ mod tests {
         let path = dir.join("settings.json");
         fs::write(
             &path,
-            r#"{"zebra": 1, "permissions": {"defaultMode": "auto", "allow": ["Edit(~/.axon/**)", "Bash(ls)"]}, "apple": 2}"#,
+            r#"{"zebra": 1, "permissions": {"defaultMode": "auto", "allow": ["Edit(~/.axon/**)", "Bash(ls)"], "deny": ["Edit(~/.axon/*/journal.md)", "Edit(~/.axon/*/.state/**)"]}, "apple": 2}"#,
         )
         .unwrap();
 
@@ -125,13 +152,22 @@ mod tests {
         assert_eq!(
             value["permissions"]["ask"],
             serde_json::json!([
+                "Edit(~/.axon/*/CLAUDE.md)",
+                "Edit(~/.axon/*/.claude/**)",
                 "Bash(axon add-folder *)",
+                "Bash(*/axon add-folder *)",
                 "Bash(axon new *)",
+                "Bash(*/axon new *)",
                 "Bash(axon remove *)",
+                "Bash(*/axon remove *)",
                 "Bash(axon manager *)",
+                "Bash(*/axon manager *)",
                 "Bash(axon handoff *)",
+                "Bash(*/axon handoff *)",
                 "Bash(axon nightly *)",
-                "Bash(axon journal every *)"
+                "Bash(*/axon nightly *)",
+                "Bash(axon journal every *)",
+                "Bash(*/axon journal every *)"
             ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");
@@ -139,5 +175,33 @@ mod tests {
             text.find("zebra").unwrap() < text.find("apple").unwrap(),
             "key order changed"
         );
+    }
+
+    #[test]
+    fn sync_sets_the_folders_and_keeps_the_rest() {
+        let dir = TestDir::new("sync");
+        let path = dir.join(".claude/settings.json");
+        fs::create_dir_all(dir.join(".claude")).unwrap();
+        let old = r#"{"model": "x", "permissions": {"additionalDirectories": ["/old"], "ask": ["Bash(ls)"]}}"#;
+        fs::write(&path, old).unwrap();
+        let mut project = Project {
+            name: "site".into(),
+            dir: dir.to_path_buf(),
+            code_dirs: vec!["/a".into(), "/b".into()],
+        };
+        sync(&project).unwrap();
+        sync(&project).unwrap();
+        let value = json_file::read(&path).unwrap();
+        assert_eq!(value["model"], "x");
+        let permissions = &value["permissions"];
+        assert_eq!(permissions["additionalDirectories"], json!(["/a", "/b"]));
+        let ask = json!(["Bash(ls)", "Bash(axon off *)", "Bash(*/axon off *)"]);
+        assert_eq!(permissions["ask"], ask);
+
+        // The manager turns projects off by itself.
+        fs::remove_file(&path).unwrap();
+        project.name = MANAGER.into();
+        sync(&project).unwrap();
+        assert!(json_file::read(&path).unwrap()["permissions"]["ask"].is_null());
     }
 }

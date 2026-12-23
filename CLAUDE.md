@@ -20,6 +20,9 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Don't let sessions edit all of `~/.axon` without asking.** One project's session could then change another project's `CLAUDE.md`.
 - **Starting a new conversation means moving a file that Claude Code keeps** (`Paths::conversation_record`). It isn't documented, so check what's in it first, and go back to the old conversation if it looks different.
 - **Only a person can archive a session.** Claude's `archive_session` tool always asks, so the new session offers it after a handoff.
+- **Never start a session in a folder that already has a `claude remote-control`.** Claude may then archive conversations.
+- **Permission rules that ask need two forms**, `Bash(axon x *)` and `Bash(*/axon x *)`. Don't use `Bash(*axon x *)`: it also matches a journal line or handoff note that only mentions the command.
+- **A handoff note stops counting once its session does something else** (`hook::active_file`), so a session in use is never closed.
 - **Never pass text from a file in `~/.axon` to a session as if the user said it.** Any session can write there. Hooks only send messages that are built into Axon.
 - **Each project has a `CLAUDE.md`** telling Claude to work in the code folders. `axon new` writes it from `templates/project-CLAUDE.md`.
 - **`axon new` creates projects; nothing else should.** The skill just runs it.
@@ -27,7 +30,7 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **`axon remove` deletes only `~/.axon/<name>`, and always asks first.** It never touches code folders.
 - **The manager session runs in `~/.axon/manager/`, not in `~/.axon`.** Claude also reads `CLAUDE.md` files from parent folders, so one in `~/.axon` would reach every project. When you change a command, update `templates/manager-CLAUDE.md`.
 - **Claude can't edit workspace files or `axon.settings.json`.** They decide what a session can do, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
-- **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start and keeps every other setting.
+- **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start, adds `PROJECT_RULES`, and keeps every other setting.
 - **Axon only touches trust in `~/.claude.json` from `axon new` and `axon manager on`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
 - **`axon install` and `axon update` get everything from GitHub.** The address is `repository` in `Cargo.toml`. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
 - **Axon is its own first project**, at `~/.axon/axon/`.

@@ -9,6 +9,7 @@ use crate::paths::Paths;
 use crate::process;
 use crate::project::{self, GlobalSettings, MANAGER};
 use crate::records;
+use crate::supervisor::log;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -26,6 +27,10 @@ pub fn on(paths: &Paths, time: Option<&str>) -> Result<(), String> {
     }
     save(paths, true, time)?;
     let time = GlobalSettings::read(paths)?.nightly_restart_time;
+    // Don't start right now if the time was only just missed.
+    if is_due(parse_time(&current_time()?)?, parse_time(&time)?, None) {
+        mark_done(paths)?;
+    }
     println!("✔ every night at {time}, projects with new work get a handoff and a fresh session");
     Ok(())
 }
@@ -66,17 +71,15 @@ pub fn run_if_due(paths: &Paths) -> Result<(), String> {
     if !settings.nightly_restart_enabled {
         return Ok(());
     }
-    let now = journal::now("%H:%M").map_err(|e| format!("can't tell the time: {e}"))?;
-    let marker = paths.last_nightly();
-    let last = hook::changed_at(&marker).and_then(|time| time.elapsed().ok());
+    let last = hook::changed_at(&paths.last_nightly()).and_then(|time| time.elapsed().ok());
     if !is_due(
-        parse_time(&now)?,
+        parse_time(&current_time()?)?,
         parse_time(&settings.nightly_restart_time)?,
         last,
     ) {
         return Ok(());
     }
-    fs::write(&marker, "").map_err(|e| format!("can't write {}: {e}", marker.display()))?;
+    mark_done(paths)?;
 
     for project in project::load_all(paths)?.projects {
         let dir = &project.dir;
@@ -87,14 +90,26 @@ pub fn run_if_due(paths: &Paths) -> Result<(), String> {
             && !handoff::is_under_way(dir)
             && has_new_work(dir)
         {
-            eprintln!("[{}] nightly restart, asking for a handoff", project.name);
+            log(&format!(
+                "[{}] nightly restart, asking for a handoff",
+                project.name
+            ));
             // The others still get theirs.
             if let Err(e) = hook::ask(dir, Request::Handoff) {
-                eprintln!("[{}] {e}", project.name);
+                log(&format!("[{}] {e}", project.name));
             }
         }
     }
     Ok(())
+}
+
+fn current_time() -> Result<String, String> {
+    journal::now("%H:%M").map_err(|e| format!("can't tell the time: {e}"))
+}
+
+fn mark_done(paths: &Paths) -> Result<(), String> {
+    let marker = paths.last_nightly();
+    fs::write(&marker, "").map_err(|e| format!("can't write {}: {e}", marker.display()))
 }
 
 fn is_due(now: u32, set: u32, since_last: Option<Duration>) -> bool {
@@ -119,6 +134,7 @@ fn has_new_work(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::tests::{start, stop};
     use crate::test_dir::TestDir;
     use std::fs::File;
     use std::time::SystemTime;
@@ -184,5 +200,41 @@ mod tests {
         assert_eq!(settings.nightly_restart_time, "23:30");
         fs::write(paths.global_settings(), r#"{"nightlyRestartTime": "3am"}"#).unwrap();
         assert!(GlobalSettings::read(&paths).is_err());
+    }
+
+    #[test]
+    fn asks_projects_with_new_work_once_a_night() {
+        let home = TestDir::new("nightly-run");
+        let paths = Paths::new(home.to_path_buf());
+        fs::create_dir_all(home.join("code")).unwrap();
+        let mut running = Vec::new();
+        for name in ["busy", "quiet"] {
+            let dir = paths.axon_dir.join(name);
+            fs::create_dir_all(records::state(&dir)).unwrap();
+            let text = r#"{"folders": [{"path": "../../code"}]}"#;
+            fs::write(dir.join(project::WORKSPACE_FILE), text).unwrap();
+            let waiter = File::create(records::state(&dir).join("a.waiter")).unwrap();
+            waiter.try_lock().unwrap();
+            running.push((start(&dir, "remote-control"), waiter));
+        }
+        let busy = paths.axon_dir.join("busy");
+        let quiet = paths.axon_dir.join("quiet");
+        fs::write(records::journal(&busy), "did a thing").unwrap();
+        let asked = |dir: &Path| hook::request_file(dir, Request::Handoff).exists();
+
+        // Turning it on just after the set time doesn't start it.
+        on(&paths, Some(&current_time().unwrap())).unwrap();
+        run_if_due(&paths).unwrap();
+        assert!(!asked(&busy));
+
+        fs::remove_file(paths.last_nightly()).unwrap();
+        run_if_due(&paths).unwrap();
+        assert!(asked(&busy) && !asked(&quiet));
+        handoff::cancel(&busy);
+        run_if_due(&paths).unwrap();
+        assert!(!asked(&busy), "twice in one night");
+        for (child, _) in running {
+            stop(child);
+        }
     }
 }

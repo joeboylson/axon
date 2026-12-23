@@ -9,6 +9,14 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook prompt" },
+          { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook wait", "asyncRewake": true, "timeout": 1209600 }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "hooks": [
@@ -21,6 +29,13 @@
         "hooks": [
           { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook stop" },
           { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook wait", "asyncRewake": true, "timeout": 1209600 }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "[ -z \"$AXON_PROJECT\" ] || exec axon hook end" }
         ]
       }
     ]

@@ -51,5 +51,7 @@ before=$(pgrep -x axon)
 AXON_PROJECT=site PATH="$PATH:/opt/third" axon install < /dev/null
 expect "site)  [running]"
 test "$before" != "$(pgrep -x axon)"
-! grep -q /opt/third "$HOME/Library/LaunchAgents/dev.axon.agent.plist"
+if grep -q /opt/third "$HOME/Library/LaunchAgents/dev.axon.agent.plist"; then
+  echo "it changed the settings"; exit 1
+fi
 echo "all good"
