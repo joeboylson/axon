@@ -20,6 +20,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Download and update with a pretend release
+        run: tests/download.sh
       - name: Install and run it for real, with a stand-in for Claude
         if: runner.os == 'macOS'
         run: tests/mac-service.sh

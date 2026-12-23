@@ -1,0 +1,57 @@
+# Pushing a tag like v0.15.0 builds Axon for each computer install.sh knows, and
+# publishes that as the newest release. Until then, nobody gets it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is this version
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.targets }}
+      - run: cargo test --locked
+      - name: Build
+        run: |
+          mkdir out
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$target"
+            cp "target/$target/release/axon" "out/axon-$target"
+            (cd out && shasum -a 256 "axon-$target" > "axon-$target.sha256")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axon-${{ matrix.os }}
+          path: out/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(ls out/axon-* | wc -l)" -eq 8
+          gh release create "$GITHUB_REF_NAME" out/* install.sh --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

@@ -12,6 +12,7 @@ mod manager;
 mod new;
 mod nightly;
 mod paths;
+mod plugin;
 mod process;
 mod project;
 mod prompt;
@@ -48,7 +49,7 @@ const USAGE: &str = "usage: axon [command]
   axon nightly off               stop doing that
   axon manager on|off            keep a session running for managing Axon by chatting with Claude
   axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
-  axon update                    get the newest Axon from GitHub
+  axon update                    get the newest release from GitHub
   axon --version                 show which version this is";
 
 /// Stops quietly when whatever reads the output has had enough, as with

@@ -8,20 +8,22 @@ Axon is a single Rust program. Besides Claude Code, it uses only what comes with
 
 ## Install
 
-You need Linux or macOS, [Rust](https://rustup.rs) 1.89 or newer, and Claude Code. You don't need to clone this repo.
+You need Linux or macOS, and Claude Code.
 
 Claude Code has to be signed in with a Claude subscription (run `claude`, then `/login`), because API keys don't work with Remote Control. If you've never used Remote Control, run `claude remote-control` once in a folder you trust, answer `y` to its question, then stop it with Ctrl+C. Axon can't answer that question for you.
 
 ```
-cargo install --locked --git https://github.com/joeboylson/axon
+curl -fsSL https://github.com/joeboylson/axon/releases/latest/download/install.sh | sh
 axon install
 ```
+
+The first line puts a ready-made `axon` in `~/.local/bin`, or replaces the one you have. If your shell can't find it afterwards, it says what to do.
 
 `axon install` is safe to run again. It:
 
 1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder or a project's records. Claude has to ask before it changes a project's `CLAUDE.md` or `.claude` folder, and before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`, but not before `axon journal` or saving a handoff note. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
-3. installs the Claude Code plugin from GitHub, or updates it
+2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder, a project's records or Axon's plugin. Claude has to ask before it changes a project's `CLAUDE.md` or `.claude` folder, and before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`, but not before `axon journal` or saving a handoff note. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
+3. installs the Claude Code plugin that comes with this version, or updates it
 4. asks whether to run Axon in the background. If yes, it sets up a service that keeps Axon running after the terminal closes and starts it each time you log in. It uses systemd on Linux and launchd on a Mac, which come with the system
 5. if yes, and on Linux only, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`). Say yes on a computer you use over SSH, or Axon stops when you log out
 6. asks whether to keep a [manager session](#the-manager) running
@@ -43,7 +45,7 @@ While it runs in the background:
 axon update
 ```
 
-This gets the newest version from GitHub, then runs the new version's `axon install`. If Axon runs in the background, that briefly disconnects your sessions while it restarts. If there's nothing new, it changes nothing. If an update gets interrupted, run `axon install` to finish it. If you run `axon` in a terminal, stop it before you update and start it again after.
+This gets the newest [release](https://github.com/joeboylson/axon/releases), then runs the new version's `axon install`. If Axon runs in the background, that briefly disconnects your sessions while it restarts. If there's nothing new, it changes nothing. If an update gets interrupted, run `axon install` to finish it. If you run `axon` in a terminal, stop it before you update and start it again after.
 
 ## Running it
 
@@ -63,7 +65,8 @@ This gets the newest version from GitHub, then runs the new version's `axon inst
 | `axon nightly on [HH:MM]` or `off` | does that every night, at 03:00 if you give no time, for projects with new work |
 | `axon manager on` or `off` | keeps a session running for managing Axon by chatting with Claude |
 | `axon install` | sets up everything Axon needs, safe to run again |
-| `axon update` | gets the newest version from GitHub |
+| `axon update` | gets the newest release from GitHub |
+| `axon --version` | shows which version you have |
 
 If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running. Stop those too before you start Axon again. Until then it leaves those projects alone, so that none gets a second session.
 
@@ -207,7 +210,8 @@ This repo is also a Claude Code plugin, and `axon install` installs it. It has t
 
    ```
    claude plugin marketplace remove axon
-   cargo uninstall axon
+   rm "$(command -v axon)"
+   rm -r ~/.local/share/axon
    ```
 
 3. In `~/.claude/settings.json`, delete the rules that mention `axon` from `permissions`.
@@ -224,13 +228,26 @@ From a clone of this repo:
    claude plugin marketplace add "$PWD"
    ```
 
-2. Install and run your local version:
+2. Install and run your local version. This needs [Rust](https://rustup.rs) 1.89 or newer:
 
    ```
    cargo install --path . && axon install
    ```
 
-`axon update` replaces your local program with the one on GitHub, but the plugin still comes from this folder. To switch that too, run `claude plugin marketplace remove axon`, then `axon install`.
+`axon update` replaces your local program with the newest release, but the plugin still comes from this folder. To switch that too, run `claude plugin marketplace remove axon`, then `axon install`.
+
+### Releasing
+
+Nobody gets a change until it's in a release. To make one:
+
+1. Raise `version` in `Cargo.toml` and `.claude-plugin/plugin.json`, run `cargo build`, then commit and push.
+2. Once the tests pass on `master`, push a tag with the same version:
+
+   ```
+   git tag v0.15.0 && git push origin v0.15.0
+   ```
+
+GitHub then builds Axon for Linux and macOS, on Intel and ARM, and publishes it.
 
 ## Repo layout
 
@@ -251,6 +268,8 @@ src/                 each file starts with what it does
 tests/
   hook.rs            runs the real program the way Claude Code does
   supervisor.rs      runs the real Axon with a stand-in for Claude
+  download.sh        tries install.sh and `axon update` with a pretend release
   mac-service.sh     tries the background service on a Mac, only on GitHub
-.github/workflows/   runs the checks on Linux and macOS
+install.sh           downloads the newest release
+.github/workflows/   runs the checks and builds releases, on Linux and macOS
 ```

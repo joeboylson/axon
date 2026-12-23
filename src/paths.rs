@@ -59,6 +59,11 @@ impl Paths {
             .join("bridge-pointer.json")
     }
 
+    /// Where Axon keeps its Claude Code plugin.
+    pub fn plugin_dir(&self) -> PathBuf {
+        self.home.join(".local/share/axon/plugin")
+    }
+
     /// The systemd or launchd file that runs Axon in the background.
     pub fn service_file(&self) -> PathBuf {
         self.home.join(crate::service::FILE)

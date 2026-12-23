@@ -32,7 +32,8 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Claude can't edit workspace files or `axon.settings.json`.** They decide what a session can do, so `axon install` blocks it. Use `axon add-folder <name> <folder>`, which needs the user's OK.
 - **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start, adds `PROJECT_RULES`, and keeps every other setting.
 - **Axon only touches trust in `~/.claude.json` from `axon new` and `axon manager on`, after the user says yes.** It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
-- **`axon install` and `axon update` get everything from GitHub.** The address is `repository` in `Cargo.toml`. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
+- **`axon update` gets the newest release, not `master`.** Nobody has a change until it's released, so say so instead of telling the user to update. The README says how to release. Only do it when the user asks.
+- **The plugin is part of the program** (`FILES` in `plugin.rs`), so it always matches. Add new plugin files there. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
 - **Axon is its own first project**, at `~/.axon/axon/`.
 
 ## Plugin
