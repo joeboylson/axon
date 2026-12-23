@@ -26,8 +26,12 @@ pub fn parent_is_session() -> bool {
 
 /// Whether systemd or launchd started this program.
 pub fn parent_is_service_manager() -> bool {
+    // In a Linux container, 1 can be the user's own shell.
+    if cfg!(target_os = "macos") {
+        return parent_id() == 1;
+    }
     let name = std::fs::read_to_string(format!("/proc/{}/comm", parent_id()));
-    parent_id() == 1 || name.is_ok_and(|name| name.trim() == "systemd")
+    name.is_ok_and(|name| name.trim() == "systemd")
 }
 
 /// The session that this program runs in, however deep.

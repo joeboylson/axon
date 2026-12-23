@@ -74,7 +74,7 @@ fn find_problems(paths: &Paths) -> Vec<(String, String)> {
         if !trust::is_trusted(&paths.claude_json(), &project.dir).unwrap_or(true) {
             let fix = match name.as_str() {
                 project::MANAGER => "axon manager on".to_string(),
-                _ => format!("axon on {name}"),
+                _ => format!("axon trust {name}"),
             };
             add(&format!("Claude Code doesn't trust {name} yet"), &fix);
         } else if let Ok(reason) = fs::read_to_string(records::failure(&project.dir)) {

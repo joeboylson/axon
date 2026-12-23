@@ -2,6 +2,12 @@
 
 A small Rust program that keeps one `claude remote-control` session running for each project in `~/.axon`, and restarts any session that stops. The user reaches these sessions mainly through the Claude Code web interface. See `README.md` for the full picture.
 
+## Core features
+
+The project exists for these. Never remove or weaken one, not even to fix a security problem. Find a fix that keeps it, and if there is none, ask the user first.
+
+- **The manager can do everything needed to manage projects from the user's phone, and that includes adding trust.** It runs `axon trust <name>`, or `axon new` for a new project, and the user approves that in Claude Code. Nothing may need a terminal on the computer for this.
+
 ## Rules
 
 - **No outside apps.** Don't use tmux, screen, or anything else that has to be installed. Use only the Rust standard library plus small crates.
@@ -33,7 +39,7 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Axon owns `permissions.additionalDirectories`** in `~/.axon/<name>/.claude/settings.json`. It rewrites that list from the workspace before each start, adds `PROJECT_RULES`, and keeps every other setting.
 - **Follow `CLI_RULES.md` for everything the user sees in a terminal.** Add new commands to `COMMANDS` in `cli.rs`, the README and `templates/manager-CLAUDE.md`.
 - **Plain `axon` only shows things.** `axon run` keeps the sessions running, and the service uses that.
-- **Axon only touches trust in `~/.claude.json` from `axon new`, `axon on` and `axon manager on`, after the user says yes.** Never add an option that says yes for them. It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
+- **Axon only touches trust in `~/.claude.json` from `axon new`, `axon on`, `axon trust` and `axon manager on`, after the user says yes.** Never add an option that says yes for them. The manager uses `axon trust` (see Core features), which has an `ask` rule, so the user approves each one. `axon on` takes the answer only from a terminal, since the manager may run it without asking. It changes only `projects["<dir>"].hasTrustDialogAccepted` and keeps the rest of the file.
 - **`axon update` gets the newest release, not `master`.** Nobody has a change until it's released, so say so instead of telling the user to update. The README says how to release. Only do it when the user asks.
 - **The plugin is part of the program** (`FILES` in `plugin.rs`), so it always matches. Add new plugin files there. Users never need a clone, so don't rely on files in the repo folder while Axon runs.
 - **Axon is its own first project**, at `~/.axon/axon/`.

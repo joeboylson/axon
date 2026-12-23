@@ -4,11 +4,12 @@
 use crate::handoff;
 use crate::hook::{self, Request};
 use crate::json_file;
+use crate::list::{self, State};
 use crate::new::{offer_trust, show_result};
 use crate::paths::Paths;
 use crate::process;
 use crate::project::{self, SETTINGS_FILE, Settings, find_dir};
-use crate::prompt::confirm;
+use crate::prompt::{confirm, is_person_there};
 use crate::supervisor;
 use crate::trust;
 use serde_json::Value;
@@ -75,9 +76,39 @@ pub fn on(paths: &Paths, name: &str) -> Result<(), String> {
         return Ok(());
     }
     if !trust::is_trusted(&paths.claude_json(), &dir)? {
+        // The manager runs this without asking, so don't take a piped-in yes.
+        // Claude Code asks the user before it runs `axon trust`.
+        if !is_person_there() {
+            println!("{name} is on, but can't start until the user trusts its folder.");
+            println!("To ask them: axon trust {name}");
+            return Ok(());
+        }
         offer_trust(paths, name, &dir)?;
     }
     show_result(paths, name, &dir)
+}
+
+/// Lets Claude Code work in a project's folder, after asking. A rule in the
+/// user's settings has Claude Code ask them too, before any session runs this. So
+/// the manager can pass on a yes, even from the user's phone.
+pub fn trust_project(paths: &Paths, name: &str) -> Result<(), String> {
+    let dir = find_dir(paths, name)?;
+    if trust::is_trusted(&paths.claude_json(), &dir)? {
+        println!("✔ Claude Code already trusts {name}");
+        return Ok(());
+    }
+    offer_trust(paths, name, &dir)?;
+    if !trust::is_trusted(&paths.claude_json(), &dir)? {
+        return Err(format!("{name} still isn't trusted, so it can't start"));
+    }
+    println!("✔ Claude Code trusts {name}");
+    match list::find(paths, name)? {
+        (_, State::Off) => {
+            println!("  It's off. To turn it on: axon on {name}");
+            Ok(())
+        }
+        _ => show_result(paths, name, &dir),
+    }
 }
 
 pub fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {

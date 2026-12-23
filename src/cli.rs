@@ -17,7 +17,7 @@ const CONVERSATIONS: &str = "Conversations";
 const AXON: &str = "Axon itself";
 const SETUP: &str = "Setup";
 
-pub const COMMANDS: [Command; 20] = [
+pub const COMMANDS: [Command; 22] = [
     Command {
         name: "list",
         group: PROJECTS,
@@ -57,6 +57,13 @@ Examples:
         usage: &["axon off <project> [--handoff | --no-handoff]"],
         more: "It asks whether to save a handoff note first, unless you say which. With a
 note, the next conversation knows where you stopped.",
+    },
+    Command {
+        name: "trust",
+        group: PROJECTS,
+        about: "let Claude Code work in a project's folder",
+        usage: &["axon trust <project>"],
+        more: "It asks first. If Claude runs this, Claude Code asks you before that.",
     },
     Command {
         name: "add-folder",
@@ -127,6 +134,13 @@ to add one, where 0 means never.",
         about: "see what Axon or a project's session printed",
         usage: &["axon logs [project] [-f]"],
         more: "-f keeps showing new lines until you press Ctrl+C.",
+    },
+    Command {
+        name: "run",
+        group: AXON,
+        about: "keep the sessions running in this terminal",
+        usage: &["axon run"],
+        more: "It runs until you press Ctrl+C. The background service uses this too.",
     },
     Command {
         name: "manager",

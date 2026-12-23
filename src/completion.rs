@@ -47,8 +47,8 @@ pub fn words(paths: &Paths, before: &[&str]) -> String {
         ["completion"] => fixed(&["bash", "zsh", "fish"]),
         ["off", _] => fixed(&["--handoff", "--no-handoff"]),
         [
-            "list" | "open" | "on" | "off" | "add-folder" | "remove" | "handoff" | "restart"
-            | "logs",
+            "list" | "open" | "on" | "trust" | "off" | "add-folder" | "remove" | "handoff"
+            | "restart" | "logs",
         ] => names(),
         _ => Vec::new(),
     };

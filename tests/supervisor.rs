@@ -1,6 +1,7 @@
 //! Runs the real Axon with a stand-in for Claude, in a home folder of its own.
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -145,12 +146,32 @@ fn keeps_one_session_per_project() {
     });
     assert_eq!(home.open("site"), 0, "started without trust");
     let (_, text) = home.run(&["on", "site"]);
-    assert!(text.contains("nobody can give one here"), "{text}");
+    assert!(text.contains("axon trust site"), "{text}");
     assert!(
         home.run(&["list"])
             .1
-            .contains("needs trust  run: axon on site")
+            .contains("needs trust  run: axon trust site")
     );
+
+    // Not even a piped-in yes counts, or the manager could give it.
+    let mut on = home.command(&["on", "site"]);
+    let mut on = on.stdin(Stdio::piped()).spawn().unwrap();
+    let _ = on.stdin.take().unwrap().write_all(b"y\n");
+    on.wait().unwrap();
+    assert_eq!(home.read(".claude.json"), "{}");
+    let (ok, text) = home.run(&["restart", "site"]);
+    assert!(!ok && text.contains("needs trust"), "{text}");
+
+    // `axon trust` does take it, since Claude Code asks the user before that.
+    let (ok, text) = home.run(&["trust", "site"]);
+    assert!(!ok && text.contains("still isn't trusted"), "{text}");
+    assert_eq!(home.read(".claude.json"), "{}");
+    let mut trust = home.command(&["trust", "site"]);
+    let mut trust = trust.stdin(Stdio::piped()).spawn().unwrap();
+    trust.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    assert!(trust.wait().unwrap().success());
+    home.wait_for("the trusted session", || home.open("site") == 1);
+    assert_eq!(home.open("shop"), 0, "trusted the other one too");
 
     home.trust_all();
     home.wait_for("both sessions", || {
@@ -273,6 +294,18 @@ fn answers_short_and_never_guesses() {
     assert!(home.run(&["remove", "site", "--yes"]).0);
     assert!(!home.dir.join(".axon/site").exists());
 
+    // Inside a session, it would stop itself halfway.
+    let mut session = Command::new("sh");
+    session.args(["-c", "\"$0\" uninstall < /dev/null; exit $?", AXON]);
+    let output = session
+        .arg("--sdk-url")
+        .env("HOME", &home.dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("the session it runs in"), "{text}");
+
+    assert!(home.run(&["run", "--help"]).1.contains("Ctrl+C"));
     for args in [&["new", "--help"][..], &["help", "new"], &["new", "-h"]] {
         let (ok, text) = home.run(args);
         assert!(ok && text.contains("axon new [name] [folder]..."), "{text}");

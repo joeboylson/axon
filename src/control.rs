@@ -1,10 +1,10 @@
 //! `axon start`, `stop`, `restart` and `logs`: the same on every system.
 
 use crate::command;
-use crate::list;
+use crate::list::{self, State};
 use crate::paths::Paths;
 use crate::process;
-use crate::project::{self, MANAGER, find_dir};
+use crate::project::{MANAGER, find_dir};
 use crate::records;
 use crate::service;
 use crate::supervisor;
@@ -61,9 +61,13 @@ pub fn restart_project(paths: &Paths, name: &str) -> Result<(), String> {
     if supervisor::lock(paths).is_ok() {
         return Err("Axon isn't running. To start it: axon start".into());
     }
-    let is_off = |found: project::Found| found.turned_off.iter().any(|off| off == name);
-    if project::load_all(paths).is_ok_and(is_off) {
-        return Err(list::why_not_running(paths, name)?);
+    match list::find(paths, name) {
+        Ok((_, State::Off | State::TurningOff | State::NeedsTrust)) => {
+            return Err(list::why_not_running(paths, name)?);
+        }
+        // One that's already running can restart with what Axon knew before.
+        Err(e) if !process::is_served(&dir) => return Err(e),
+        _ => {}
     }
     let file = records::restart_request(&dir);
     fs::create_dir_all(records::state(&dir))

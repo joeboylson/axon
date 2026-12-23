@@ -62,7 +62,9 @@ fn suggest_name(folder: &Path) -> String {
 /// Says whether the project's session is there, and where to find it.
 pub fn show_result(paths: &Paths, name: &str, dir: &Path) -> Result<(), String> {
     if !trust::is_trusted(&paths.claude_json(), dir).unwrap_or(true) {
-        println!("{name} can't start until you say yes to that. To be asked again: axon on {name}");
+        println!(
+            "{name} can't start until you say yes to that. To be asked again: axon trust {name}"
+        );
         return Ok(());
     }
     if supervisor::lock(paths).is_ok() {

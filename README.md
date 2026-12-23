@@ -34,7 +34,7 @@ $ axon
 Axon is running in the background
 
 api   off          run: axon on api
-shop  needs trust  run: axon on shop
+shop  needs trust  run: axon trust shop
 site  running      ~/code/site
 ```
 
@@ -61,6 +61,7 @@ site  running      ~/code/site
 | `axon new [name] [folder]...` | adds a project for the folder you're in, or for the ones you name |
 | `axon open <name>` | opens a project's session in your browser, and prints the link |
 | `axon on <name>` | turns a project on |
+| `axon trust <name>` | lets Claude Code work in a project's folder, after asking you |
 | `axon off <name>` | turns a project off, even after a reboot. It asks whether to save a [handoff](#handoffs) note first, unless you add `--handoff` or `--no-handoff`. Without a note, its conversations come back only if you turn it on again within about 4 hours |
 | `axon add-folder <name> <folder>...` | gives a project more code folders |
 | `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you say yes, or right away with `--yes`. Your code folders are not touched |
@@ -188,7 +189,8 @@ Anything a session runs in the background stops when it closes.
 The manager is an optional session for managing Axon by chatting, for example from your phone: "what's running?", "turn off site", "add a project for this folder". Turn it on with `axon manager on`. It shows up as `[axon:<your computer>] manager`.
 
 - It runs in `~/.axon/manager/`, has no code folders, and is told to leave project work to the project's own session. That's an instruction, not a lock.
-- It can look at projects and turn them on or off by itself. It needs your OK for everything else, such as adding or removing a project, a handoff, or restarting Axon.
+- **It can do all of this from your phone, and that includes trusting a project's folder.** Claude Code asks you to approve that, so you never have to go to the computer for it.
+- It can look at projects and turn them on or off by itself. It needs your OK for everything else, such as adding, trusting or removing a project, a handoff, or restarting Axon.
 - Its instructions are in `~/.axon/manager/CLAUDE.md`. Axon replaces that file on every update, and gives the manager the current version each time its session starts.
 - `manager` can't be used as a project name, and neither can `ask`.
 

@@ -10,7 +10,7 @@ use std::path::Path;
 /// for it. Commands that change those, or delete a project, need the user's OK,
 /// also when Claude runs them by their full path. These don't start with `*axon`,
 /// because then a note that only mentions such a command would need an OK too.
-pub const AXON_RULES: [(&str, &str); 33] = [
+pub const AXON_RULES: [(&str, &str); 35] = [
     ("allow", "Bash(axon journal *)"),
     ("allow", "Bash(axon handoff-save *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
@@ -26,6 +26,10 @@ pub const AXON_RULES: [(&str, &str); 33] = [
     ("ask", "Bash(*/axon add-folder *)"),
     ("ask", "Bash(axon new *)"),
     ("ask", "Bash(*/axon new *)"),
+    // `axon on` never grants trust for Claude, so this is the only way for one
+    // that exists already.
+    ("ask", "Bash(axon trust *)"),
+    ("ask", "Bash(*/axon trust *)"),
     ("ask", "Bash(axon remove *)"),
     ("ask", "Bash(*/axon remove *)"),
     ("ask", "Bash(axon manager *)"),
@@ -191,6 +195,8 @@ mod tests {
                 "Bash(*/axon add-folder *)",
                 "Bash(axon new *)",
                 "Bash(*/axon new *)",
+                "Bash(axon trust *)",
+                "Bash(*/axon trust *)",
                 "Bash(axon remove *)",
                 "Bash(*/axon remove *)",
                 "Bash(axon manager *)",

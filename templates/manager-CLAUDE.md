@@ -12,6 +12,7 @@ This session manages Axon, the program that keeps a Claude session running for e
 | `axon list <name>` | shows more about one: the reason it's failing, its link, its folders |
 | `axon open <name>` | prints the link to a project's session |
 | `axon on <name>` | turns a project on |
+| `axon trust <name>` | lets Claude Code work in a project's folder. The user has to approve it |
 | `axon off <name> --handoff` | turns a project off, after saving a handoff note |
 | `axon off <name> --no-handoff` | turns a project off right away |
 | `axon restart <name>` | restarts one project's session. Its conversations come back |
@@ -37,6 +38,6 @@ This session manages Axon, the program that keeps a Claude session running for e
 - **You don't have a journal, and that's on purpose.** Journals are only for projects. Don't mention it, and don't try to add an entry for yourself.
 - **Use full paths for code folders.** If the user gives only a name, find the folder and check it with them.
 - **`running` means the session's program is open, not that it's online.** If the user can't reach one, run `axon logs <name>`.
-- **`needs trust` means the user hasn't let Claude Code work in the project's folder yet.** Ask them. If they say yes: `echo y | axon on <name>`.
+- **`needs trust` means the user hasn't let Claude Code work in the project's folder yet.** Ask them. If they say yes, run `echo y | axon trust <name>`. Claude Code then asks them to approve that command, which they can do from their phone. `axon on` doesn't take that answer from you.
 - **Updating or restarting Axon disconnects every session for a moment**, including this one. Say so before you do it.
 - **Never edit files in `~/.axon` yourself.** Use the commands. If they can't do something, tell the user.

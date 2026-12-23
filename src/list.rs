@@ -75,7 +75,8 @@ impl State {
     fn fix(&self, name: &str) -> Option<String> {
         Some(match self {
             State::NeedsTrust if name == MANAGER => "axon manager on".into(),
-            State::NeedsTrust | State::Off => format!("axon on {name}"),
+            State::NeedsTrust => format!("axon trust {name}"),
+            State::Off => format!("axon on {name}"),
             State::Failing => format!("axon logs {name}"),
             State::NoConversation => format!("axon restart {name}"),
             State::Stopped => "axon start".into(),
@@ -179,7 +180,8 @@ pub fn one(paths: &Paths, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn find(paths: &Paths, name: &str) -> Result<(Project, State), String> {
+/// Fails if the project has a problem that keeps Axon from reading it.
+pub fn find(paths: &Paths, name: &str) -> Result<(Project, State), String> {
     if name != MANAGER {
         project::find_dir(paths, name)?;
     }

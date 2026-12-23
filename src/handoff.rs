@@ -13,7 +13,7 @@ use crate::link;
 use crate::list;
 use crate::paths::Paths;
 use crate::process;
-use crate::project::{PROJECT_VARIABLE, find_dir};
+use crate::project::{PROJECT_VARIABLE, Settings, find_dir};
 use crate::records;
 use crate::supervisor;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
     println!("✔ asked {name} for a handoff note");
     if std::io::stdout().is_terminal() {
         println!("  Press Ctrl+C to stop watching. The handoff carries on.");
-        return watch(name, &find_dir(paths, name)?);
+        return watch(paths, name, &find_dir(paths, name)?);
     }
     println!("  Then its conversation closes and a new one starts. That takes 4 to 9 minutes.");
     println!("  If a session is too busy to write one within 5 minutes, nothing is closed.");
@@ -49,22 +49,34 @@ pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
 }
 
 /// Shows how far it is, until the new conversation is there.
-fn watch(name: &str, dir: &Path) -> Result<(), String> {
-    let wait_until = |is_done: &dyn Fn() -> bool| {
-        while !is_done() {
+fn watch(paths: &Paths, name: &str, dir: &Path) -> Result<(), String> {
+    let wait_until_gone = |file: &Path| {
+        while file.exists() {
+            if supervisor::lock(paths).is_ok() {
+                return Err(format!(
+                    "Axon stopped, so {name}'s handoff has to wait. To start it: axon start"
+                ));
+            }
+            if Settings::read(dir).is_ok_and(|settings| !settings.session_enabled) {
+                return Err(format!(
+                    "{name} was turned off. To turn it on: axon on {name}"
+                ));
+            }
             sleep(Duration::from_secs(1));
         }
+        Ok(())
     };
-    let request = hook::request_file(dir, Request::Handoff);
-    wait_until(&|| !request.exists());
+    wait_until_gone(&hook::request_file(dir, Request::Handoff))?;
+    // Axon writes the next file just after it deletes the request.
+    sleep(Duration::from_secs(1));
     if !pickup_file(dir).exists() {
         return Err(format!(
-            "{name} was too busy to write a note, so nothing was closed. Try again later"
+            "{name}'s handoff didn't happen, so it keeps its conversation. To see why: axon logs"
         ));
     }
     println!("✔ the note is saved, and the old conversation is closed");
     println!("  A new one starts in about 3 minutes");
-    wait_until(&|| !pickup_file(dir).exists());
+    wait_until_gone(&pickup_file(dir))?;
     println!("✔ {name} is back, and tells you where you were");
     if let Some(link) = link::current(dir) {
         println!("  {link}");
@@ -337,6 +349,22 @@ mod tests {
         assert!(!request.exists());
         stop(one);
         stop(two);
+    }
+
+    #[test]
+    fn watching_ends_when_the_handoff_cannot_finish() {
+        let home = TestDir::new("watch");
+        let paths = Paths::new(home.to_path_buf());
+        let dir = paths.axon_dir.join("site");
+        hook::ask(&dir, Request::Handoff).unwrap();
+        let says = || watch(&paths, "site", &dir).unwrap_err();
+        assert!(says().contains("Axon stopped"));
+
+        let _axon = supervisor::lock(&paths).unwrap();
+        crate::switch::set_enabled(&dir, false).unwrap();
+        assert!(says().contains("turned off"));
+        cancel(&dir);
+        assert!(says().contains("didn't happen"));
     }
 
     #[test]

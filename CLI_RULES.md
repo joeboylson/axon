@@ -45,7 +45,7 @@ The one idea behind all of them: **say what happened, what's wrong, and what to 
   Axon is running in the background
 
   api   off          run: axon on api
-  shop  needs trust  run: axon on shop
+  shop  needs trust  run: axon trust shop
   site  running      ~/code/site
   ```
 

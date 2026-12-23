@@ -121,6 +121,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ("new", args) if !args.iter().any(|arg| arg.starts_with('-')) => new::run(paths, args),
         ("open", [name]) => link::open(paths, name),
         ("on", [name]) => switch::on(paths, name),
+        ("trust", [name]) => switch::trust_project(paths, name),
         ("off", [name]) => switch::off(paths, name, None),
         ("off", [name, "--handoff"]) => switch::off(paths, name, Some(true)),
         ("off", [name, "--no-handoff"]) => switch::off(paths, name, Some(false)),

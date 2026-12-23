@@ -267,6 +267,7 @@ impl Session {
         }
         self.say("restarting, as you asked");
         self.failures = 0;
+        self.forget_failure();
         self.next_start = Instant::now() + handoff::time_until_fresh_start(&self.project.dir);
         if self.child.is_some() {
             self.restart_by = Some(Instant::now() + STOP_WAIT);
@@ -280,7 +281,11 @@ impl Session {
 
     /// Closes the session once its handoff notes are ready.
     fn check_handoff(&mut self) {
-        if self.child.is_none() || self.stop_by.is_some() || self.handing_off.is_some() {
+        if self.child.is_none()
+            || self.stop_by.is_some()
+            || self.restart_by.is_some()
+            || self.handing_off.is_some()
+        {
             return;
         }
         match handoff::progress(&self.project.dir) {
@@ -512,6 +517,23 @@ mod tests {
     fn session_name_shows_the_machine() {
         assert_eq!(session_name("laptop", "site"), "[axon:laptop] site");
         assert_eq!(session_name("", "site"), "[axon] site");
+    }
+
+    #[test]
+    fn a_restart_forgets_the_old_failure() {
+        let dir = TestDir::new("restart");
+        let mut session = Session::new(Project {
+            name: "site".into(),
+            dir: dir.to_path_buf(),
+            code_dirs: Vec::new(),
+        });
+        session.failed("test");
+        assert!(records::failure(&dir).exists());
+        fs::write(records::restart_request(&dir), "").unwrap();
+        session.check_restart();
+        assert!(!records::failure(&dir).exists());
+        assert!(!records::restart_request(&dir).exists());
+        assert!(session.next_start <= Instant::now());
     }
 
     #[test]

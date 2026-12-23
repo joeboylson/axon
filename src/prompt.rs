@@ -17,6 +17,10 @@ pub fn is_person_there() -> bool {
 pub fn confirm(question: &str, default: bool) -> Result<bool, NobodyThere> {
     let choices = if default { "[Y/n]" } else { "[y/N]" };
     if !is_person_there() {
+        // Someone's typing, but the question would go where they can't see it.
+        if std::io::stdin().is_terminal() {
+            return Err(NobodyThere);
+        }
         let answer = parse(&read_line().unwrap_or_default()).ok_or(NobodyThere)?;
         println!("{question} {}", if answer { "yes" } else { "no" });
         return Ok(answer);
