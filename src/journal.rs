@@ -103,8 +103,8 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
             println!("  {} isn't running, so it wasn't asked", project.name);
         } else if !hook::has_listener(&project.dir) {
             println!(
-                "  {} can't get requests right now. Send it a message, or check that the axon plugin is on",
-                project.name
+                "  {} can't hear that right now. Send it a message, or run: axon restart {}",
+                project.name, project.name
             );
         } else {
             hook::ask(&project.dir, Request::Journal)?;
@@ -112,9 +112,10 @@ pub fn ask(paths: &Paths, only: Option<&str>) -> Result<(), String> {
             asked = true;
         }
     }
-    if asked {
-        println!("New lines show up in `axon journal` in a minute or so.");
+    if !asked {
+        return Err("no session was asked".into());
     }
+    println!("New lines show up in `axon journal` in a minute or so.");
     Ok(())
 }
 

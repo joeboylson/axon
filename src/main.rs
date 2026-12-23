@@ -1,12 +1,19 @@
 //! Reads the command and runs it.
 
 mod add_folder;
+mod claude;
+mod cli;
 mod command;
+mod completion;
+mod control;
+mod doctor;
 mod handoff;
 mod hook;
 mod install;
 mod journal;
 mod json_file;
+mod link;
+mod list;
 mod machine;
 mod manager;
 mod new;
@@ -25,32 +32,11 @@ mod switch;
 #[cfg(test)]
 mod test_dir;
 mod trust;
+mod uninstall;
 mod update;
 
 use paths::Paths;
 use std::process::ExitCode;
-
-const USAGE: &str = "usage: axon [command]
-
-  axon                           keep a Claude session running for every project in ~/.axon
-  axon list                      show each project and the code folders its session works in
-  axon new <name> <folder>...    create a project in ~/.axon for one or more code folders
-  axon add-folder <name> <folder>...
-                                 give a project more code folders
-  axon off <name> [--handoff]    stop a project's session and keep it off, with a handoff first if you like
-  axon on <name>                 turn a project back on
-  axon remove <name>             delete a project's folder in ~/.axon, after asking
-  axon journal [name]            show what Claude noted down, for one project or all
-  axon journal ask [name]        ask running sessions to add a line now
-  axon journal every <name> <minutes>
-                                 set how often Claude has to add a line, or 0 for never
-  axon handoff <name>            swap a project's conversation for a fresh one that knows where it stopped
-  axon nightly on [HH:MM]        do that for every project with new work, every night (03:00 if not given)
-  axon nightly off               stop doing that
-  axon manager on|off            keep a session running for managing Axon by chatting with Claude
-  axon install                   set up ~/.axon, Claude's rules for it, the plugin and the background service
-  axon update                    get the newest release from GitHub
-  axon --version                 show which version this is";
 
 /// Stops quietly when whatever reads the output has had enough, as with
 /// `axon list | head -1`. Rust treats that as a crash.
@@ -91,88 +77,101 @@ fn arguments() -> Result<Vec<String>, String> {
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
-    let paths = Paths::from_env()?;
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] => keep_running(&paths),
+    let paths = &Paths::from_env()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] if control::is_old_service() => return keep_running(paths),
+        [] => return installed(paths).and_then(list::home),
         ["help" | "--help" | "-h"] => {
-            println!("{USAGE}");
-            Ok(())
+            println!("{}", cli::help());
+            return Ok(());
         }
-        ["--version" | "-V"] => {
+        ["--version" | "-V" | "version"] => {
             println!("axon {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        // Only the background service, Claude and shells run these.
+        ["run"] => return keep_running(paths),
+        ["journal", "add", text] => return journal::add(paths, text),
+        ["handoff-save"] => return handoff::save(paths),
+        ["hook", moment] => return hook::run(paths, moment),
+        ["completion", "words", before @ ..] => {
+            println!("{}", completion::words(paths, before));
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let (word, args) = match args.as_slice() {
+        ["help", word] => (*word, &["--help"][..]),
+        [word, rest @ ..] => (*word, rest),
+        [] => unreachable!("handled above"),
+    };
+    let command = cli::find(cli::real_name(word)).ok_or_else(|| cli::unknown(word))?;
+    if args.iter().any(|arg| ["--help", "-h"].contains(arg)) {
+        println!("{}", command.help());
+        return Ok(());
+    }
+    if !["install", "uninstall", "update", "doctor", "completion"].contains(&command.name) {
+        installed(paths)?;
+    }
+    match (command.name, args) {
+        ("list", []) => list::all(paths),
+        ("list", [name]) => list::one(paths, name),
+        ("new", args) if !args.iter().any(|arg| arg.starts_with('-')) => new::run(paths, args),
+        ("open", [name]) => link::open(paths, name),
+        ("on", [name]) => switch::on(paths, name),
+        ("off", [name]) => switch::off(paths, name, None),
+        ("off", [name, "--handoff"]) => switch::off(paths, name, Some(true)),
+        ("off", [name, "--no-handoff"]) => switch::off(paths, name, Some(false)),
+        ("add-folder", [name, folders @ ..]) if !folders.is_empty() => {
+            add_folder::run(paths, name, folders)
+        }
+        ("remove", [name]) => remove::run(paths, name, false),
+        ("remove", [name, "--yes"]) => remove::run(paths, name, true),
+        ("handoff", [name]) => handoff::run(paths, name),
+        ("nightly", ["on"]) => nightly::on(paths, None),
+        ("nightly", ["on", time]) => nightly::on(paths, Some(time)),
+        ("nightly", ["off"]) => nightly::off(paths),
+        ("journal", []) => journal::show_all(paths),
+        ("journal", ["ask"]) => journal::ask(paths, None),
+        ("journal", ["ask", name]) => journal::ask(paths, Some(name)),
+        ("journal", ["every", name, minutes]) => journal::every(paths, name, minutes),
+        ("journal", [name]) => journal::show(paths, name),
+        ("start", []) => control::start(paths),
+        ("stop", []) => control::stop(paths),
+        ("restart", []) => control::restart(paths),
+        ("restart", [name]) => control::restart_project(paths, name),
+        ("logs", []) => control::logs(paths, None, false),
+        ("logs", ["-f"]) => control::logs(paths, None, true),
+        ("logs", [name, "-f"] | ["-f", name]) => control::logs(paths, Some(name), true),
+        ("logs", [name]) => control::logs(paths, Some(name), false),
+        ("manager", ["on"]) => manager::on(paths),
+        ("manager", ["off"]) => manager::off(paths),
+        ("install", []) => install::run(paths, false),
+        ("install", ["--verbose"]) => install::run(paths, true),
+        ("update", []) => update::run(),
+        ("doctor", []) => doctor::run(paths),
+        ("uninstall", []) => uninstall::run(paths, false),
+        ("uninstall", ["--yes"]) => uninstall::run(paths, true),
+        ("completion", [shell]) if completion::script(shell).is_some() => {
+            println!("{}", completion::script(shell).unwrap_or_default());
             Ok(())
         }
-        ["list"] => list(&paths),
-        ["new", name, folders @ ..] => new::run(&paths, name, folders),
-        ["add-folder", name, folders @ ..] => add_folder::run(&paths, name, folders),
-        ["off", name] => switch::off(&paths, name),
-        ["off", name, "--handoff"] => switch::off_after_handoff(&paths, name),
-        ["on", name] => switch::on(&paths, name),
-        ["remove", name] => remove::run(&paths, name),
-        ["journal"] => journal::show_all(&paths),
-        ["journal", "ask"] => journal::ask(&paths, None),
-        ["journal", "ask", name] => journal::ask(&paths, Some(name)),
-        ["journal", "add", text] => journal::add(&paths, text),
-        ["journal", "every", name, minutes] => journal::every(&paths, name, minutes),
-        ["journal", name] => journal::show(&paths, name),
-        ["handoff", name] => handoff::run(&paths, name),
-        ["nightly", "on"] => nightly::on(&paths, None),
-        ["nightly", "on", time] => nightly::on(&paths, Some(time)),
-        ["nightly", "off"] => nightly::off(&paths),
-        // Only Claude runs these.
-        ["handoff-save"] => handoff::save(&paths),
-        ["hook", moment] => hook::run(&paths, moment),
-        ["manager", "on"] => manager::on(&paths),
-        ["manager", "off"] => manager::off(&paths),
-        ["install"] => install::run(&paths),
-        ["update"] => update::run(),
-        _ => Err(USAGE.into()),
+        _ => Err(command.wrong_use(paths, args)),
     }
 }
 
-fn check_installed(paths: &Paths) -> Result<(), String> {
+fn installed(paths: &Paths) -> Result<&Paths, String> {
     if paths.axon_dir.is_dir() {
-        Ok(())
+        Ok(paths)
     } else {
-        Err(format!(
-            "{} doesn't exist yet. Run `axon install` first",
-            paths.axon_dir.display()
-        ))
+        Err("Axon isn't set up yet. To do that: axon install".into())
     }
 }
 
 fn keep_running(paths: &Paths) -> Result<(), String> {
-    check_installed(paths)?;
+    installed(paths)?;
     let _lock = supervisor::lock(paths)?;
     supervisor::run(paths)
-}
-
-fn list(paths: &Paths) -> Result<(), String> {
-    check_installed(paths)?;
-    let found = project::load_all(paths)?;
-    for problem in &found.problems {
-        eprintln!("{problem}");
-    }
-    for p in &found.projects {
-        let is_running = process::is_served(&p.dir);
-        let state = if !is_running && found.turned_off.contains(&p.name) {
-            "off"
-        } else if handoff::is_under_way(&p.dir) {
-            "handing off"
-        } else if is_running {
-            "running"
-        } else {
-            "not running"
-        };
-        println!("{}  ({})  [{state}]", p.name, p.dir.display());
-        for dir in &p.code_dirs {
-            println!("  {}", dir.display());
-        }
-    }
-    Ok(())
 }

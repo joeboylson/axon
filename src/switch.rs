@@ -4,6 +4,7 @@
 use crate::handoff;
 use crate::hook::{self, Request};
 use crate::json_file;
+use crate::new::{offer_trust, show_result};
 use crate::paths::Paths;
 use crate::process;
 use crate::project::{self, SETTINGS_FILE, Settings, find_dir};
@@ -14,19 +15,28 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
+/// `handoff` is the user's choice, or nothing if they still have to be asked.
+pub fn off(paths: &Paths, name: &str, handoff: Option<bool>) -> Result<(), String> {
     let dir = find_dir(paths, name)?;
-    if Settings::read(&dir)?.session_enabled && process::is_served(&dir) {
-        println!("This closes {name}'s open conversations.");
-        println!("They come back only if you turn it on again within about 4 hours.");
-        if confirm("Save a handoff first, so a later session knows where you stopped?") {
-            return off_after_handoff(paths, name);
+    let is_open = Settings::read(&dir)?.session_enabled && process::is_served(&dir);
+    let handoff = match handoff {
+        Some(choice) => choice,
+        None if !is_open => false,
+        None => {
+            println!("This closes {name}'s open conversations. Without a handoff note, they come");
+            println!("back only if you turn it on again within about 4 hours.");
+            confirm("Save a note first?", true).map_err(|_| {
+                format!("nobody can answer that here, so {name} is still on. Say which: axon off {name} --handoff, or --no-handoff")
+            })?
         }
+    };
+    if handoff {
+        return off_after_handoff(paths, name);
     }
     // One that's still being written isn't wanted any more.
     handoff::cancel(&dir);
     set_enabled(&dir, false)?;
-    println!("✔ {name} is off, and stays off until you run `axon on {name}`");
+    println!("✔ {name} is off, and stays off. To turn it on: axon on {name}");
     if process::is_served(&dir) && supervisor::lock(paths).is_ok() {
         println!("  But Axon isn't running, so nothing closes the session that's open now.");
         println!("  Stop its `claude remote-control` yourself.");
@@ -35,7 +45,7 @@ pub fn off(paths: &Paths, name: &str) -> Result<(), String> {
 }
 
 /// The running Axon turns the project off once the handoff is done.
-pub fn off_after_handoff(paths: &Paths, name: &str) -> Result<(), String> {
+fn off_after_handoff(paths: &Paths, name: &str) -> Result<(), String> {
     let dir = find_dir(paths, name)?;
     Settings::read(&dir)?;
     if handoff::pickup_file(&dir).exists() {
@@ -61,19 +71,13 @@ pub fn on(paths: &Paths, name: &str) -> Result<(), String> {
     set_enabled(&dir, true)?;
     let found = project::load_all(paths)?;
     if !found.projects.iter().any(|project| project.name == name) {
-        println!("{name} is on, but can't start until its problem is fixed. See `axon list`.");
-    } else if !trust::is_trusted(&paths.claude_json(), &dir)? {
-        println!("{name} is on, but can't start until Claude Code trusts its folder.");
-        println!(
-            "  Run `claude` once in {} and accept the prompt.",
-            dir.display()
-        );
-    } else if supervisor::lock(paths).is_ok() {
-        println!("✔ {name} is on, and starts when Axon does. Axon isn't running now.");
-    } else {
-        println!("✔ {name} is on");
+        println!("{name} is on, but can't start until its problem is fixed. To see it: axon list");
+        return Ok(());
     }
-    Ok(())
+    if !trust::is_trusted(&paths.claude_json(), &dir)? {
+        offer_trust(paths, name, &dir)?;
+    }
+    show_result(paths, name, &dir)
 }
 
 pub fn set_enabled(dir: &Path, enabled: bool) -> Result<(), String> {
@@ -108,11 +112,11 @@ mod tests {
 
         on(&paths, "one").unwrap();
         assert!(!file.exists(), "a project that's on needs no file");
-        off(&paths, "one").unwrap();
+        off(&paths, "one", None).unwrap();
         assert_eq!(turned_off(), ["one", "manager"]);
         on(&paths, "one").unwrap();
         assert_eq!(turned_off(), ["manager"]);
-        assert!(off(&paths, "missing").is_err());
+        assert!(off(&paths, "missing", None).is_err());
 
         // A broken file or a misspelled setting is reported, not guessed at.
         for broken in [
@@ -121,7 +125,7 @@ mod tests {
             r#"{"sessionEnabled": "no"}"#,
         ] {
             fs::write(&file, broken).unwrap();
-            assert!(off(&paths, "one").is_err());
+            assert!(off(&paths, "one", None).is_err());
             assert_eq!(fs::read_to_string(&file).unwrap(), broken);
             assert_eq!(project::load_all(&paths).unwrap().problems.len(), 1);
         }

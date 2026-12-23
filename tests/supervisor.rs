@@ -80,7 +80,7 @@ impl Home {
             .append(true)
             .open(self.dir.join("axon.log"))
             .unwrap();
-        self.axon = Some(self.command(&[]).stderr(log).spawn().unwrap());
+        self.axon = Some(self.command(&["run"]).stderr(log).spawn().unwrap());
     }
 
     fn kill_axon(&mut self) {
@@ -145,7 +145,12 @@ fn keeps_one_session_per_project() {
     });
     assert_eq!(home.open("site"), 0, "started without trust");
     let (_, text) = home.run(&["on", "site"]);
-    assert!(text.contains("trusts its folder"), "{text}");
+    assert!(text.contains("nobody can give one here"), "{text}");
+    assert!(
+        home.run(&["list"])
+            .1
+            .contains("needs trust  run: axon on site")
+    );
 
     home.trust_all();
     home.wait_for("both sessions", || {
@@ -160,7 +165,11 @@ fn keeps_one_session_per_project() {
     assert!(line.ends_with("] site"), "{line}");
 
     // A second Axon has to stop by itself.
-    let mut second = home.command(&[]).stderr(Stdio::piped()).spawn().unwrap();
+    let mut second = home
+        .command(&["run"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     for _ in 0..50 {
         if second.try_wait().unwrap().is_some() {
             break;
@@ -172,19 +181,37 @@ fn keeps_one_session_per_project() {
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("already running"), "{text}");
 
+    // Silence isn't an answer.
     let (ok, text) = home.run(&["off", "site"]);
+    assert!(!ok && text.contains("site is still on"), "{text}");
+    let (ok, text) = home.run(&["off", "site", "--no-handoff"]);
     assert!(ok, "{text}");
     home.wait_for("site stopping", || home.open("site") == 0);
-    assert!(home.run(&["list"]).1.contains("site)  [off]"));
-    assert_eq!(home.run(&["on", "site"]).1, "✔ site is on\n");
+    let list = home.run(&["list"]).1;
+    assert!(list.contains("site  off      run: axon on site"), "{list}");
+    assert!(list.contains("shop  running  ~/code"), "{list}");
+    assert!(home.run(&["on", "site"]).1.starts_with("✔ site is on"));
     home.wait_for("site starting again", || home.open("site") == 1);
 
     let (ok, text) = home.run(&["journal", "ask"]);
-    assert!(ok && !text.contains('✔'), "claimed to ask: {text}");
+    assert!(!ok && !text.contains('✔'), "claimed to ask: {text}");
+
+    // Restarting one project leaves the other alone.
+    let starts = |name: &str| {
+        home.read("started")
+            .matches(&format!("{name} {name}"))
+            .count()
+    };
+    let before = (starts("site"), starts("shop"));
+    assert!(home.run(&["restart", "site"]).0);
+    home.wait_for("site restarting", || {
+        starts("site") == before.0 + 1 && home.open("site") == 1
+    });
+    assert_eq!(starts("shop"), before.1);
 
     // Axon alone dies. The next one must not start everything twice.
     home.kill_axon();
-    let (_, text) = home.run(&["off", "shop"]);
+    let (_, text) = home.run(&["off", "shop", "--no-handoff"]);
     assert!(text.contains("Axon isn't running"), "{text}");
     home.run(&["on", "shop"]);
     fs::write(home.dir.join("axon.log"), "").unwrap();
@@ -195,6 +222,8 @@ fn keeps_one_session_per_project() {
             .count()
             >= 2
     });
+    let list = home.run(&["list"]).1;
+    assert!(list.starts_with("Axon is running"), "{list}");
     assert_eq!((home.open("site"), home.open("shop")), (1, 1));
 }
 
@@ -202,7 +231,11 @@ fn keeps_one_session_per_project() {
 fn carries_on_when_nobody_reads_its_output() {
     let mut home = Home::new("closed-output");
     home.trust_all();
-    let mut axon = home.command(&[]).stderr(Stdio::piped()).spawn().unwrap();
+    let mut axon = home
+        .command(&["run"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     drop(axon.stderr.take());
     home.axon = Some(axon);
     home.add("site");
@@ -210,4 +243,47 @@ fn carries_on_when_nobody_reads_its_output() {
     home.add("shop");
     home.wait_for("another session", || home.open("shop") == 1);
     assert!(home.axon.as_mut().unwrap().try_wait().unwrap().is_none());
+}
+
+#[test]
+fn answers_short_and_never_guesses() {
+    let home = Home::new("answers");
+    home.add("site");
+    home.trust_all();
+    let says = |args: &[&str], expected: &str| {
+        let (ok, text) = home.run(args);
+        assert!(!ok && text.contains(expected), "{args:?}: {text}");
+        assert!(text.lines().count() <= 4, "too long for {args:?}: {text}");
+    };
+    says(&["lsit"], "Did you mean `axon list`?");
+    says(&["off"], "which project? You have: site");
+    says(&["off", "stie"], "Did you mean \"site\"?");
+    says(&["nightly", "of"], "axon nightly off");
+    says(&["new", "site", "code"], "No such file");
+    says(
+        &["open", "site"],
+        "Axon isn't running. To start it: axon start",
+    );
+    says(&["restart", "site"], "Axon isn't running");
+    says(&["handoff", "site"], "Axon isn't running");
+
+    let (ok, text) = home.run(&["remove", "site"]);
+    assert!(!ok && text.contains("axon remove site --yes"), "{text}");
+    assert!(home.dir.join(".axon/site").exists());
+    assert!(home.run(&["remove", "site", "--yes"]).0);
+    assert!(!home.dir.join(".axon/site").exists());
+
+    for args in [&["new", "--help"][..], &["help", "new"], &["new", "-h"]] {
+        let (ok, text) = home.run(args);
+        assert!(ok && text.contains("axon new [name] [folder]..."), "{text}");
+    }
+
+    // The folder says which project it is.
+    let code = home.dir.join("code");
+    let output = home.command(&["new"]).current_dir(&code).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("Folder: ~/code") && text.contains("✔ created code"));
+    assert!(text.contains("To start it: axon start"), "{text}");
+    assert_eq!(home.run(&["completion", "words", "open"]).1, "code\n");
 }

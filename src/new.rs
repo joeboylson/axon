@@ -1,19 +1,88 @@
 //! `axon new`: creates a project folder, then offers to mark it trusted.
 
+use crate::link;
+use crate::list::short;
+use crate::machine;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{MANAGER, WORKSPACE_FILE, check_code_folders};
-use crate::prompt::confirm;
+use crate::prompt::{self, NobodyThere, confirm};
+use crate::supervisor::{self, session_name};
 use crate::trust;
 use serde_json::json;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 const CLAUDE_MD_TEMPLATE: &str = include_str!("../templates/project-CLAUDE.md");
 
-pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
-    let dir = create(paths, name, folders)?;
-    println!("✔ created {}", dir.display());
-    offer_trust(&paths.claude_json(), &dir)
+/// How long to wait for a session before saying where it is.
+const LONGEST_WAIT: Duration = Duration::from_secs(20);
+
+/// `name` and `folders` can both be left out. A lone folder is fine too, as in
+/// `axon new ~/code/site`.
+pub fn run(paths: &Paths, args: &[&str]) -> Result<(), String> {
+    let (name, folders) = match args {
+        [] => (None, vec!["."]),
+        [first, rest @ ..] if first.contains('/') || *first == "." => {
+            (None, [&[*first], rest].concat())
+        }
+        [name] => (Some(*name), vec!["."]),
+        [name, folders @ ..] => (Some(*name), folders.to_vec()),
+    };
+    let dirs = check_code_folders(paths, &folders)?;
+    if folders == ["."] {
+        println!("Folder: {}", short(paths, &dirs[0]));
+    }
+    let name = match name {
+        Some(name) => name.to_string(),
+        None => {
+            let suggestion = suggest_name(&dirs[0]);
+            prompt::text("Project name?", &suggestion)
+        }
+    };
+    let dir = create(paths, &name, &folders)?;
+    println!("✔ created {name}");
+    offer_trust(paths, &name, &dir)?;
+    show_result(paths, &name, &dir)
+}
+
+/// The folder's name, with only what a project name can have.
+fn suggest_name(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.replace(|c: char| !is_allowed(c), "-");
+    match name.trim_matches(['-', '.']) {
+        "" => "project".into(),
+        name => name.into(),
+    }
+}
+
+/// Says whether the project's session is there, and where to find it.
+pub fn show_result(paths: &Paths, name: &str, dir: &Path) -> Result<(), String> {
+    if !trust::is_trusted(&paths.claude_json(), dir).unwrap_or(true) {
+        println!("{name} can't start until you say yes to that. To be asked again: axon on {name}");
+        return Ok(());
+    }
+    if supervisor::lock(paths).is_ok() {
+        println!("✔ {name} is on, but Axon isn't running. To start it: axon start");
+        return Ok(());
+    }
+    // Scripts, and Claude, don't need to wait for the link.
+    let start = Instant::now();
+    while std::io::stdout().is_terminal() && start.elapsed() < LONGEST_WAIT {
+        if let Some(link) = link::current(dir).filter(|_| process::is_served(dir)) {
+            let machine = machine::name(&paths.machine_name()).unwrap_or_default();
+            println!("✔ {name} is running");
+            println!("  Open it:       {link}");
+            println!("  On your phone: \"{}\"", session_name(&machine, name));
+            return Ok(());
+        }
+        sleep(Duration::from_millis(500));
+    }
+    println!("✔ {name} is on. To see how it's doing: axon list {name}");
+    Ok(())
 }
 
 /// Creates `~/.axon/<name>` with its workspace file and `CLAUDE.md`.
@@ -35,7 +104,9 @@ fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String
 
     let dir = paths.axon_dir.join(name);
     if dir.exists() {
-        return Err(format!("{} already exists", dir.display()));
+        return Err(format!(
+            "you already have a project called {name}. To see it: axon list {name}"
+        ));
     }
 
     let mut folders = vec![json!({ "name": "axon config", "path": dir.display().to_string() })];
@@ -58,41 +129,43 @@ fn create(paths: &Paths, name: &str, folders: &[&str]) -> Result<PathBuf, String
     Ok(dir)
 }
 
-/// Shows the one change it would make to `~/.claude.json`, and makes it only
-/// if the user says yes.
-pub fn offer_trust(claude_json: &Path, dir: &Path) -> Result<(), String> {
+/// Asks whether Claude Code may trust the project's folder, if it doesn't yet.
+/// There's no option that says yes: that has to come from a person.
+pub fn offer_trust(paths: &Paths, name: &str, dir: &Path) -> Result<(), String> {
+    let claude_json = paths.claude_json();
     let by_hand = format!(
-        "run `claude` once in {} and accept the trust prompt",
-        dir.display()
+        "run `claude` once in {} and say yes there",
+        short(paths, dir)
     );
-    match trust::is_trusted(claude_json, dir) {
-        Ok(true) => println!("✔ Claude Code already trusts it"),
-        Ok(false) => {
-            println!("\nClaude Code has to trust this folder before Axon can start it.");
-            println!("Dry run: this would set, in {},", claude_json.display());
+    match trust::is_trusted(&claude_json, dir) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(e) => {
             println!(
-                "  projects[\"{}\"].hasTrustDialogAccepted = true",
-                trust::key(dir)
+                "Can't tell whether Claude Code trusts {name}: {e}\nIf it doesn't, {by_hand}."
             );
-            if confirm("Make that change?") {
-                trust::mark(claude_json, dir)?;
-                println!("✔ marked it trusted");
-            } else {
-                println!("Left it alone. To trust it yourself, {by_hand}.");
-            }
+            return Ok(());
         }
-        Err(e) => println!("\nCan't check trust ({e}). To trust it yourself, {by_hand}."),
+    }
+    println!("\nClaude Code only works in folders you trust. This lets it start in {name}'s own");
+    println!(
+        "folder, {}, and work in the project's code folders.",
+        short(paths, dir)
+    );
+    println!("Axon saves your answer in {}.", short(paths, &claude_json));
+    match confirm("Trust it?", false) {
+        Ok(true) => trust::mark(&claude_json, dir)?,
+        Ok(false) => {}
+        Err(NobodyThere) => {
+            println!("That needs an answer from the user, and nobody can give one here.")
+        }
     }
     Ok(())
 }
 
 /// The name becomes a folder and a session name, so keep it simple.
 fn check_name(name: &str) -> Result<(), String> {
-    let ok = !name.is_empty()
-        && !name.starts_with(['.', '-'])
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ok = !name.is_empty() && !name.starts_with(['.', '-']) && name.chars().all(is_allowed);
     if ok {
         Ok(())
     } else {
@@ -100,6 +173,10 @@ fn check_name(name: &str) -> Result<(), String> {
             "\"{name}\" can only use letters, numbers, -, _ and ., and can't start with . or -"
         ))
     }
+}
+
+fn is_allowed(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-_.".contains(c)
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {
@@ -147,5 +224,18 @@ mod tests {
 
         assert!(create(&paths, "site", &folders).is_err());
         assert!(create(&paths, "-x", &folders).is_err());
+    }
+
+    #[test]
+    fn suggests_names_that_are_allowed() {
+        for (folder, name) in [
+            ("/code/site", "site"),
+            ("/code/My Site (old)", "My-Site--old"),
+            ("/code/.dotfiles", "dotfiles"),
+            ("/", "project"),
+        ] {
+            assert_eq!(suggest_name(Path::new(folder)), name);
+            check_name(name).unwrap();
+        }
     }
 }

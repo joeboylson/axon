@@ -3,8 +3,8 @@
 
 use crate::json_file;
 use crate::paths::Paths;
+use crate::process;
 use crate::project::{WORKSPACE_FILE, check_code_folders, find_dir};
-use crate::service;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -17,8 +17,9 @@ pub fn run(paths: &Paths, name: &str, folders: &[&str]) -> Result<(), String> {
     for folder in added {
         println!("✔ added {folder} to {name}");
     }
-    println!("Its session can use this the next time it starts.");
-    println!("To restart every session now: {}", service::RESTART);
+    if process::is_served(&find_dir(paths, name)?) {
+        println!("  Its session uses this after a restart: axon restart {name}");
+    }
     Ok(())
 }
 

@@ -6,7 +6,6 @@ use crate::json_file;
 use crate::paths::Paths;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 const FILES: [(&str, &str); 4] = [
     (
@@ -35,19 +34,20 @@ pub fn install(paths: &Paths) -> Result<(), String> {
         _ => write_files(&own)?,
     }
     if current.is_some_and(|folder| folder.exists()) {
-        refresh()?;
+        // Has Claude Code read the folder again.
+        command::run_quietly(&["claude", "plugin", "marketplace", "update", "axon"])?;
     } else {
         let own = own.display().to_string();
         let add = ["claude", "plugin", "marketplace", "add", &own];
-        if command::run(&add).is_err() {
+        if command::run_quietly(&add).is_err() {
             // Claude Code doesn't always swap one source for another.
-            command::run(&["claude", "plugin", "marketplace", "remove", "axon"])?;
-            command::run(&add)?;
+            command::run_quietly(&["claude", "plugin", "marketplace", "remove", "axon"])?;
+            command::run_quietly(&add)?;
         }
     }
     // `install` skips a plugin that's already there, and `update` refreshes it.
-    command::run(&["claude", "plugin", "install", "axon@axon"])?;
-    command::run(&["claude", "plugin", "update", "axon@axon"])
+    command::run_quietly(&["claude", "plugin", "install", "axon@axon"])?;
+    command::run_quietly(&["claude", "plugin", "update", "axon@axon"])
 }
 
 fn write_files(dir: &std::path::Path) -> Result<(), String> {
@@ -63,20 +63,6 @@ fn write_files(dir: &std::path::Path) -> Result<(), String> {
             .map_err(problem)?;
     }
     Ok(())
-}
-
-/// Has Claude Code read the plugin's folder again.
-fn refresh() -> Result<(), String> {
-    let output = Command::new("claude")
-        .args(["plugin", "marketplace", "update", "axon"])
-        .output()
-        .map_err(|e| format!("can't run claude: {e}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let text = [output.stdout, output.stderr].concat();
-        Err(String::from_utf8_lossy(&text).trim().to_string())
-    }
 }
 
 /// The folder Claude Code gets the plugin from, if it's a folder. Before 0.15,

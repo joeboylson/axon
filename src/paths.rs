@@ -25,6 +25,11 @@ impl Paths {
         self.axon_dir.join(crate::project::SETTINGS_FILE)
     }
 
+    /// The newest version, as of when this file was written.
+    pub fn newest_version(&self) -> PathBuf {
+        self.axon_dir.join(".newest-version")
+    }
+
     /// Its time is that of the last nightly restart.
     pub fn last_nightly(&self) -> PathBuf {
         self.axon_dir.join(".last-nightly")

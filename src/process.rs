@@ -24,6 +24,12 @@ pub fn parent_is_session() -> bool {
     has_argument(parent_id(), SESSION_ARGUMENT)
 }
 
+/// Whether systemd or launchd started this program.
+pub fn parent_is_service_manager() -> bool {
+    let name = std::fs::read_to_string(format!("/proc/{}/comm", parent_id()));
+    parent_id() == 1 || name.is_ok_and(|name| name.trim() == "systemd")
+}
+
 /// The session that this program runs in, however deep.
 pub fn own_session() -> Option<u32> {
     let mut id = parent_id();

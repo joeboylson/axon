@@ -7,7 +7,8 @@ use std::fs;
 use std::path::Path;
 
 pub use system::{
-    CAN_START_AT_BOOT, FILE, LOG, RESTART, STATUS, is_enabled, is_running, start_at_boot,
+    CAN_START_AT_BOOT, FILE, is_enabled, is_running, restart, show_log, start, start_at_boot, stop,
+    uninstall,
 };
 
 /// Sets Axon up to run in the background, and starts it. Safe to run again: it
@@ -37,16 +38,14 @@ fn write_file(file: &Path, text: &str) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 mod system {
     use super::write_file;
-    use crate::command::run;
+    use crate::command::{run, run_quietly};
     use crate::paths::Paths;
+    use std::fs;
     use std::process::Command;
 
     const NAME: &str = "axon.service";
     /// Inside the home folder.
     pub const FILE: &str = ".config/systemd/user/axon.service";
-    pub const LOG: &str = "journalctl --user -u axon -n 50 --no-pager";
-    pub const RESTART: &str = "systemctl --user restart axon";
-    pub const STATUS: &str = "systemctl --user status axon";
     pub const CAN_START_AT_BOOT: bool = true;
 
     /// Whether the user has Axon set to run in the background. It isn't if they
@@ -79,7 +78,7 @@ mod system {
 Description=Axon: keeps a Claude Code session running for each project in ~/.axon
 
 [Service]
-ExecStart={axon}
+ExecStart={axon} run
 Restart=on-failure
 RestartSec=5
 Environment={path}
@@ -90,8 +89,41 @@ WantedBy=default.target
         );
         write_file(&paths.service_file(), &text)?;
         run(&["systemctl", "--user", "daemon-reload"])?;
-        run(&["systemctl", "--user", "enable", NAME])?;
+        run(&["systemctl", "--user", "enable", "--quiet", NAME])?;
         run(&["systemctl", "--user", "restart", NAME])
+    }
+
+    pub fn start(_: &Paths) -> Result<(), String> {
+        // Enabled too, in case the user turned that off.
+        run(&["systemctl", "--user", "enable", "--now", "--quiet", NAME])
+    }
+
+    pub fn stop() -> Result<(), String> {
+        run(&["systemctl", "--user", "stop", NAME])
+    }
+
+    pub fn restart() -> Result<(), String> {
+        run(&["systemctl", "--user", "restart", NAME])
+    }
+
+    pub fn show_log(_: &Paths, follow: bool) -> Result<(), String> {
+        let mut command = vec!["journalctl", "--user", "-u", NAME, "-n", "30"];
+        // Just the time and the message.
+        command.extend(["--no-pager", "--no-hostname", "-o", "short"]);
+        if follow {
+            command.push("-f");
+        }
+        run(&command)
+    }
+
+    pub fn uninstall(paths: &Paths) -> Result<(), String> {
+        let file = paths.service_file();
+        if file.exists() {
+            run_quietly(&["systemctl", "--user", "disable", "--now", NAME])?;
+            fs::remove_file(&file).map_err(|e| format!("can't delete {}: {e}", file.display()))?;
+            run_quietly(&["systemctl", "--user", "daemon-reload"])?;
+        }
+        Ok(())
     }
 
     /// "Linger" starts the user's services when the computer boots, before
@@ -113,9 +145,7 @@ mod system {
     const LABEL: &str = "dev.axon.agent";
     /// Inside the home folder.
     pub const FILE: &str = "Library/LaunchAgents/dev.axon.agent.plist";
-    pub const LOG: &str = "tail -n 50 ~/Library/Logs/axon.log";
-    pub const RESTART: &str = "launchctl kickstart -k gui/$(id -u)/dev.axon.agent";
-    pub const STATUS: &str = "launchctl print gui/$(id -u)/dev.axon.agent";
+    const LOG: &str = "Library/Logs/axon.log";
     /// macOS only does that for programs that run as the whole computer.
     pub const CAN_START_AT_BOOT: bool = false;
 
@@ -166,8 +196,47 @@ mod system {
         domain().is_ok_and(|domain| launchctl(&["print", &format!("{domain}/{LABEL}")]).is_ok())
     }
 
+    pub fn start(paths: &Paths) -> Result<(), String> {
+        if is_enabled() {
+            return launchctl(&["kickstart", &format!("{}/{LABEL}", domain()?)]);
+        }
+        let file = paths.service_file().display().to_string();
+        launchctl(&["bootstrap", &domain()?, &file])
+    }
+
+    pub fn stop() -> Result<(), String> {
+        launchctl(&["bootout", &format!("{}/{LABEL}", domain()?)])
+    }
+
+    pub fn restart() -> Result<(), String> {
+        launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", domain()?)])
+    }
+
+    pub fn show_log(paths: &Paths, follow: bool) -> Result<(), String> {
+        let log = paths.home.join(LOG).display().to_string();
+        let mut command = vec!["tail", "-n", "30"];
+        if follow {
+            command.push("-f");
+        }
+        command.push(&log);
+        crate::command::run(&command)
+    }
+
+    pub fn uninstall(paths: &Paths) -> Result<(), String> {
+        if is_enabled() {
+            stop()?;
+        }
+        for file in [paths.service_file(), paths.home.join(LOG)] {
+            if file.exists() {
+                let result = std::fs::remove_file(&file);
+                result.map_err(|e| format!("can't delete {}: {e}", file.display()))?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn install(paths: &Paths, axon: &str, path: &str) -> Result<(), String> {
-        let log = paths.home.join("Library/Logs/axon.log");
+        let log = paths.home.join(LOG);
         let text = plist(axon, path, &log.display().to_string());
         let file = paths.service_file();
         let domain = domain()?;
@@ -215,7 +284,7 @@ mod system {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>{LABEL}</string>
-  <key>ProgramArguments</key><array><string>{axon}</string></array>
+  <key>ProgramArguments</key><array><string>{axon}</string><string>run</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>

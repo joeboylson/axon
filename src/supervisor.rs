@@ -7,7 +7,6 @@ use crate::paths::Paths;
 use crate::process;
 use crate::project::{self, Found, GlobalSettings, Project};
 use crate::records;
-use crate::service;
 use crate::settings;
 use crate::switch;
 use crate::trust;
@@ -51,6 +50,8 @@ struct Session {
     /// Set once the project is removed or turned off: when to force its session
     /// to stop.
     stop_by: Option<Instant>,
+    /// Set while the session closes for `axon restart`: when to force it.
+    restart_by: Option<Instant>,
     /// Set while the session closes for a handoff: the notes to pass on, and
     /// when to force it.
     handing_off: Option<(Vec<PathBuf>, Instant)>,
@@ -66,7 +67,7 @@ fn folder_id(dir: &Path) -> std::io::Result<FolderId> {
 
 /// The name shown in Claude, such as `[axon:laptop] site`. It tells Axon's
 /// sessions apart from others, and from Axon on other computers.
-fn session_name(machine: &str, project: &str) -> String {
+pub fn session_name(machine: &str, project: &str) -> String {
     match machine {
         "" => format!("[axon] {project}"),
         machine => format!("[axon:{machine}] {project}"),
@@ -86,10 +87,7 @@ pub fn lock(paths: &Paths) -> Result<File, String> {
     let file = File::create(&path).map_err(|e| format!("can't create {}: {e}", path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(_) => Err(format!(
-            "Axon is already running. If it's the background one, see it with `{}`",
-            service::STATUS
-        )),
+        Err(_) => Err("Axon is already running. To see how it's doing: axon".into()),
     }
 }
 
@@ -175,6 +173,8 @@ impl Supervisor {
 impl Session {
     fn new(project: Project) -> Self {
         let now = Instant::now();
+        // From an earlier start. It's written again if it's still true.
+        let _ = fs::remove_file(records::failure(&project.dir));
         // It may have been turned off and on again right after a handoff.
         let wait = handoff::time_until_fresh_start(&project.dir);
         Session {
@@ -187,6 +187,7 @@ impl Session {
             waiting_for_trust: false,
             stop_by: None,
             handing_off: None,
+            restart_by: None,
         }
     }
 
@@ -215,6 +216,7 @@ impl Session {
 
     fn check(&mut self, paths: &Paths, machine: &str) {
         self.check_handoff();
+        self.check_restart();
         match &mut self.child {
             None => {
                 if self.stop_by.is_none()
@@ -228,9 +230,14 @@ impl Session {
                 Ok(None) => {
                     let force_at = self
                         .stop_by
+                        .or(self.restart_by)
                         .or(self.handing_off.as_ref().map(|(_, time)| *time));
                     if force_at.is_some_and(|time| Instant::now() >= time) {
                         let _ = child.kill();
+                    }
+                    if self.failures > 0 && self.started_at.elapsed() >= QUICK_EXIT {
+                        self.failures = 0;
+                        self.forget_failure();
                     }
                 }
                 Ok(Some(status)) => {
@@ -239,6 +246,8 @@ impl Session {
                         self.say(&format!("stopped ({status})"));
                     } else if let Some((notes, _)) = self.handing_off.take() {
                         self.start_fresh(paths, &notes);
+                    } else if self.restart_by.take().is_some() {
+                        self.next_start = Instant::now();
                     } else {
                         self.stopped(&status.to_string());
                     }
@@ -246,6 +255,27 @@ impl Session {
                 Err(e) => self.say(&format!("can't check session: {e}")),
             },
         }
+    }
+
+    /// Does what `axon restart <project>` asked for.
+    fn check_restart(&mut self) {
+        if self.stop_by.is_some() || self.handing_off.is_some() {
+            return;
+        }
+        if fs::remove_file(records::restart_request(&self.project.dir)).is_err() {
+            return;
+        }
+        self.say("restarting, as you asked");
+        self.failures = 0;
+        self.next_start = Instant::now() + handoff::time_until_fresh_start(&self.project.dir);
+        if self.child.is_some() {
+            self.restart_by = Some(Instant::now() + STOP_WAIT);
+            self.ask_to_stop();
+        }
+    }
+
+    fn forget_failure(&self) {
+        let _ = fs::remove_file(records::failure(&self.project.dir));
     }
 
     /// Closes the session once its handoff notes are ready.
@@ -384,6 +414,9 @@ impl Session {
             .min(LONGEST_RETRY_WAIT);
         self.say(&format!("{reason}, trying again in {}s", wait.as_secs()));
         self.next_start = Instant::now() + wait;
+        // `axon list` runs separately, so tell it why.
+        let _ = fs::create_dir_all(records::state(&self.project.dir))
+            .and_then(|_| fs::write(records::failure(&self.project.dir), reason));
     }
 
     fn open_log(&self) -> std::io::Result<File> {

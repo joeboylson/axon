@@ -10,7 +10,7 @@ use std::path::Path;
 /// for it. Commands that change those, or delete a project, need the user's OK,
 /// also when Claude runs them by their full path. These don't start with `*axon`,
 /// because then a note that only mentions such a command would need an OK too.
-pub const AXON_RULES: [(&str, &str); 24] = [
+pub const AXON_RULES: [(&str, &str); 33] = [
     ("allow", "Bash(axon journal *)"),
     ("allow", "Bash(axon handoff-save *)"),
     ("deny", "Edit(~/.axon/*/axon.code-workspace)"),
@@ -34,6 +34,15 @@ pub const AXON_RULES: [(&str, &str); 24] = [
     ("ask", "Bash(*/axon handoff *)"),
     ("ask", "Bash(axon nightly *)"),
     ("ask", "Bash(*/axon nightly *)"),
+    ("ask", "Bash(axon stop *)"),
+    ("ask", "Bash(*/axon stop)"),
+    ("ask", "Bash(*/axon stop *)"),
+    ("ask", "Bash(axon restart *)"),
+    ("ask", "Bash(*/axon restart)"),
+    ("ask", "Bash(*/axon restart *)"),
+    ("ask", "Bash(axon uninstall *)"),
+    ("ask", "Bash(*/axon uninstall)"),
+    ("ask", "Bash(*/axon uninstall *)"),
     // Or a session could stop itself from having to keep a journal.
     ("ask", "Bash(axon journal every *)"),
     ("ask", "Bash(*/axon journal every *)"),
@@ -86,6 +95,28 @@ pub fn add_axon_rules(user_settings: &Path) -> Result<bool, String> {
             }
         }
         add_rules(root, &AXON_RULES, user_settings)
+    })
+}
+
+pub fn has_axon_rules(user_settings: &Value) -> bool {
+    AXON_RULES.iter().all(|(list, rule)| {
+        let rules = user_settings["permissions"][list].as_array();
+        rules.is_some_and(|rules| rules.iter().any(|known| known == rule))
+    })
+}
+
+/// Takes out everything `axon install` ever added.
+pub fn remove_axon_rules(user_settings: &Path) -> Result<bool, String> {
+    json_file::edit(user_settings, |root| {
+        let Some(permissions) = root.get_mut("permissions").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        for (list, old) in AXON_RULES.iter().chain(&OLD_RULES) {
+            if let Some(rules) = permissions.get_mut(*list).and_then(Value::as_array_mut) {
+                rules.retain(|rule| rule != old);
+            }
+        }
+        Ok(())
     })
 }
 
@@ -168,11 +199,29 @@ mod tests {
                 "Bash(*/axon handoff *)",
                 "Bash(axon nightly *)",
                 "Bash(*/axon nightly *)",
+                "Bash(axon stop *)",
+                "Bash(*/axon stop)",
+                "Bash(*/axon stop *)",
+                "Bash(axon restart *)",
+                "Bash(*/axon restart)",
+                "Bash(*/axon restart *)",
+                "Bash(axon uninstall *)",
+                "Bash(*/axon uninstall)",
+                "Bash(*/axon uninstall *)",
                 "Bash(axon journal every *)",
                 "Bash(*/axon journal every *)"
             ])
         );
         assert_eq!(value["permissions"]["defaultMode"], "auto");
+        assert!(has_axon_rules(&value));
+
+        let copy = dir.join("copy.json");
+        fs::copy(&path, &copy).unwrap();
+        remove_axon_rules(&copy).unwrap();
+        let left = json_file::read(&copy).unwrap();
+        assert!(!has_axon_rules(&left));
+        let expected = json!({"defaultMode": "auto", "allow": ["Bash(ls)"], "deny": [], "ask": []});
+        assert_eq!(left["permissions"], expected);
         assert!(
             text.find("zebra").unwrap() < text.find("apple").unwrap(),
             "key order changed"

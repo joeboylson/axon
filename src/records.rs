@@ -27,6 +27,16 @@ pub fn state(project: &Path) -> PathBuf {
     dir(project).join("state")
 }
 
+/// Says why the project's session doesn't start, while that's the case.
+pub fn failure(project: &Path) -> PathBuf {
+    state(project).join("failure")
+}
+
+/// There until the running Axon has restarted the project's session.
+pub fn restart_request(project: &Path) -> PathBuf {
+    state(project).join("restart-request")
+}
+
 /// Moves files from where versions before 0.12 kept them, and never replaces a
 /// file that's already there. The journal and the hooks call this
 /// first too, since sessions stay open for a moment after an update. Programs that have a

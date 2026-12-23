@@ -8,79 +8,94 @@ Axon is a single Rust program. Besides Claude Code, it uses only what comes with
 
 ## Install
 
-You need Linux or macOS, and Claude Code.
-
-Claude Code has to be signed in with a Claude subscription (run `claude`, then `/login`), because API keys don't work with Remote Control. If you've never used Remote Control, run `claude remote-control` once in a folder you trust, answer `y` to its question, then stop it with Ctrl+C. Axon can't answer that question for you.
+You need Linux or macOS, and Claude Code signed in with a Claude subscription (run `claude`, then `/login`). API keys don't work with Remote Control, which Axon uses.
 
 ```
 curl -fsSL https://github.com/joeboylson/axon/releases/latest/download/install.sh | sh
-axon install
 ```
 
-The first line puts a ready-made `axon` in `~/.local/bin`, or replaces the one you have. If your shell can't find it afterwards, it says what to do.
+This puts `axon` in `~/.local/bin`, or replaces the one you have, and then sets it up. It asks before it changes your shell's profile.
 
-`axon install` is safe to run again. It:
+If you've never used Remote Control, run `claude remote-control` once in a folder you trust, answer `y` to its question, then stop it with Ctrl+C. Axon can't answer that question for you.
 
-1. creates `~/.axon`
-2. adds rules to `~/.claude/settings.json`. Claude can't edit any `axon.code-workspace` or `axon.settings.json`, because those decide what a session can do. It also can't edit the manager's folder, a project's records or Axon's plugin. Claude has to ask before it changes a project's `CLAUDE.md` or `.claude` folder, and before running `axon new`, `axon add-folder`, `axon remove`, `axon handoff`, `axon nightly`, `axon manager` or `axon journal every`, but not before `axon journal` or saving a handoff note. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
-3. installs the Claude Code plugin that comes with this version, or updates it
-4. asks whether to run Axon in the background. If yes, it sets up a service that keeps Axon running after the terminal closes and starts it each time you log in. It uses systemd on Linux and launchd on a Mac, which come with the system
-5. if yes, and on Linux only, asks whether to also start Axon when the computer boots, before you log in (`loginctl enable-linger`). Say yes on a computer you use over SSH, or Axon stops when you log out
-6. asks whether to keep a [manager session](#the-manager) running
-
-If Axon is already set up to run in the background, it skips the questions and restarts it instead. On Linux, that also starts it if you had stopped it.
-
-While it runs in the background:
-
-| What | On Linux | On a Mac |
-| --- | --- | --- |
-| see what Axon is doing | `journalctl --user -u axon -f` | `tail -f ~/Library/Logs/axon.log` |
-| restart it and every session | `systemctl --user restart axon` | `launchctl kickstart -k gui/$(id -u)/dev.axon.agent` |
-| stop it and every session, until you log in again or, if it starts at boot, until the next boot | `systemctl --user stop axon` | `launchctl bootout gui/$(id -u)/dev.axon.agent` |
-| start it again after stopping it | `systemctl --user start axon` | `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.axon.agent.plist` |
-
-## Update
+## First steps
 
 ```
-axon update
+cd ~/code/site
+axon new
 ```
 
-This gets the newest [release](https://github.com/joeboylson/axon/releases), then runs the new version's `axon install`. If Axon runs in the background, that briefly disconnects your sessions while it restarts. If there's nothing new, it changes nothing. If an update gets interrupted, run `axon install` to finish it. If you run `axon` in a terminal, stop it before you update and start it again after.
+Axon suggests a name, asks whether Claude Code may work there, and gives you a link to the new session. On your phone, look for `[axon:<your computer>] site` in the Claude app.
 
-## Running it
+After that, `axon` shows how your projects are doing. If something's wrong, it says which command fixes it:
+
+```
+$ axon
+Axon is running in the background
+
+api   off          run: axon on api
+shop  needs trust  run: axon on shop
+site  running      ~/code/site
+```
+
+| State | What it means |
+| --- | --- |
+| `running` | the session's program is open. It may still be offline |
+| `starting` | Axon is about to start it |
+| `no conversation` | it runs, but every conversation in it was closed or archived |
+| `handing off` | it's doing a [handoff](#handoffs) |
+| `turning off` | its session is closing |
+| `off` | you turned it off |
+| `needs trust` | you haven't let Claude Code work in its folder yet |
+| `failing` | it doesn't start. Axon keeps trying, and waits longer between each try, up to 5 minutes |
+| `not running` | Axon itself isn't running |
+
+## Commands
+
+`axon --help` lists them all, and `axon <command> --help` explains one.
 
 | Command | What it does |
 | --- | --- |
-| `axon` | keeps a Claude session running for every project in `~/.axon` |
-| `axon list` | shows each project, its code folders, and whether its session is `running`, `off`, `not running` or `handing off`. `running` means its program is open, not that it's connected |
-| `axon new <name> <folder>...` | creates a project in `~/.axon` for one or more code folders |
+| `axon` or `axon list` | shows your projects and how they're doing |
+| `axon list <name>` | shows more about one: its link, its folders, and why it fails |
+| `axon new [name] [folder]...` | adds a project for the folder you're in, or for the ones you name |
+| `axon open <name>` | opens a project's session in your browser, and prints the link |
+| `axon on <name>` | turns a project on |
+| `axon off <name>` | turns a project off, even after a reboot. It asks whether to save a [handoff](#handoffs) note first, unless you add `--handoff` or `--no-handoff`. Without a note, its conversations come back only if you turn it on again within about 4 hours |
 | `axon add-folder <name> <folder>...` | gives a project more code folders |
-| `axon off <name>` | stops a project's session and keeps it off, even after a reboot. Offers a [handoff](#handoffs) first, or add `--handoff` to skip the question. Without one, its open conversations come back only if you turn it on again within about 4 hours |
-| `axon on <name>` | turns a project back on |
-| `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you answer `y`. Your code folders are not touched |
-| `axon journal [name]` | shows what Claude noted down, for one project or all of them |
-| `axon journal ask [name]` | asks running sessions to add a line now, for one project or all of them |
-| `axon journal every <name> <minutes>` | sets how often Claude has to add a line in a project, or `0` for never |
+| `axon remove <name>` | shows what's in a project's `~/.axon` folder, then deletes it if you say yes, or right away with `--yes`. Your code folders are not touched |
 | `axon handoff <name>` | swaps a project's conversation for a fresh one that knows where it stopped |
 | `axon nightly on [HH:MM]` or `off` | does that every night, at 03:00 if you give no time, for projects with new work |
+| `axon journal [name]` | shows what Claude noted down, for one project or all of them |
+| `axon journal ask [name]` | asks running sessions to add a line now |
+| `axon journal every <name> <minutes>` | sets how often Claude has to add a line in a project, or `0` for never |
+| `axon start` | starts Axon in the background, and each time you log in |
+| `axon stop` | stops Axon and every session, until you log in again or, if it starts at boot, until the next boot |
+| `axon restart [name]` | restarts one project's session, or Axon and every session |
+| `axon logs [name]` | shows what Axon did, or what a project's session printed. Add `-f` to keep watching |
 | `axon manager on` or `off` | keeps a session running for managing Axon by chatting with Claude |
-| `axon install` | sets up everything Axon needs, safe to run again |
-| `axon update` | gets the newest release from GitHub |
-| `axon --version` | shows which version you have |
+| `axon install` | sets Axon up, or repairs it |
+| `axon update` | gets the newest [release](https://github.com/joeboylson/axon/releases) and restarts Axon. Your sessions disconnect for a moment |
+| `axon doctor` | looks for everything that can keep sessions from working, and says how to fix it |
+| `axon uninstall` | removes Axon, but keeps your projects |
+| `axon completion bash`, `zsh` or `fish` | completes commands and names with Tab. `axon completion --help` says how to turn it on |
+| `axon run` | keeps the sessions running in this terminal until you press Ctrl+C. The background service uses this |
 
-If you run `axon` in a terminal, stop it with Ctrl+C. Using `kill` on Axon alone leaves its sessions running. Stop those too before you start Axon again. Until then it leaves those projects alone, so that none gets a second session.
+Axon looks at `~/.axon` every 2 seconds, so new and changed projects start by themselves. When a session stops, Axon restarts it, and Claude brings back the conversations that project had open. That works for about 4 hours, or until you archive them.
 
-Only one Axon runs at a time. A second one stops with a message instead of starting every session twice.
+In a terminal, `axon` also says when there's a newer version. For that, it looks at Axon's releases on GitHub once a day. Set `AXON_NO_UPDATE_CHECK=1` to turn that off.
 
-Axon checks `~/.axon` every 2 seconds, so you don't need to restart it when projects change:
+### What `axon install` changes
 
-- **Add a project** and its session starts by itself, as soon as Claude Code trusts the folder.
-- **Turn a project off or remove it** and its session stops. The other sessions keep running.
-- **Change a project's code folders** and its session uses them the next time it starts.
+It's safe to run again. It:
 
-Each session's output goes to `~/.axon/<name>/records/axon.log`. When a session stops, Axon restarts it, and Claude brings back the conversations that project had open. That works for about 4 hours, or until you archive them. After that, you get a new one. If a session keeps stopping right after it starts, Axon waits longer between each try, up to 5 minutes.
+1. adds rules to `~/.claude/settings.json`, which `axon install --verbose` lists. Claude can't edit files that decide what a session can do, or that Axon keeps for it. It has to ask you before it changes a project's `CLAUDE.md` or `.claude` folder, and before it runs commands that change your projects or stop Axon. These rules stop Claude's own tools and ordinary commands. They aren't a lock: a script that Claude runs could still change those files
+2. installs the Claude Code plugin that comes with this version
+3. sets up a service that runs Axon in the background, if you say yes. It uses systemd on Linux and launchd on a Mac, which come with the system
+4. on Linux, asks whether to start Axon when the computer boots too, before you log in (`loginctl enable-linger`). Say yes on a computer you use over SSH, or Axon stops when you log out
+5. asks whether to keep a [manager session](#the-manager) running
 
-**Before Axon can start a project, Claude Code has to trust its folder.** Claude Code keeps the folders you trust in `~/.claude.json`, and trusting one also covers the folders inside it. So `axon new` checks whether the new folder is covered. If not, it shows the exact change it would make to `~/.claude.json`, and makes it only if you answer `y`. It changes nothing else in that file. If you answer no, or for a project made by hand, run `claude` once in `~/.axon/<name>` and accept the prompt.
+**Trust:** Claude Code keeps the folders you trust in `~/.claude.json`, and trusting one also covers the folders inside it. When a new project needs it, Axon asks you, and adds that one entry only if you say yes. No option says yes for you.
 
 ## How projects work
 
@@ -173,7 +188,7 @@ Anything a session runs in the background stops when it closes.
 The manager is an optional session for managing Axon by chatting, for example from your phone: "what's running?", "turn off site", "add a project for this folder". Turn it on with `axon manager on`. It shows up as `[axon:<your computer>] manager`.
 
 - It runs in `~/.axon/manager/`, has no code folders, and is told to leave project work to the project's own session. That's an instruction, not a lock.
-- It can list projects and turn them on or off by itself. It needs your OK to add or remove a project, add a folder, do a handoff, or change nightly restarts, how often the journal needs a line, or the manager itself.
+- It can look at projects and turn them on or off by itself. It needs your OK for everything else, such as adding or removing a project, a handoff, or restarting Axon.
 - Its instructions are in `~/.axon/manager/CLAUDE.md`. Axon replaces that file on every update, and gives the manager the current version each time its session starts.
 - `manager` can't be used as a project name, and neither can `ask`.
 
@@ -191,32 +206,9 @@ This repo is also a Claude Code plugin, and `axon install` installs it. It has t
 
 ## Uninstall
 
-1. If Axon runs in the background, turn that off first. On Linux:
+`axon uninstall` removes the service, the plugin, Axon's rules and the program. It keeps `~/.axon`, so delete that yourself if you don't want your project setups any more. Your code folders aren't in there.
 
-   ```
-   systemctl --user disable --now axon
-   rm ~/.config/systemd/user/axon.service
-   ```
-
-   On a Mac:
-
-   ```
-   launchctl bootout gui/$(id -u)/dev.axon.agent
-   rm ~/Library/LaunchAgents/dev.axon.agent.plist
-   rm ~/Library/Logs/axon.log
-   ```
-
-2. Remove the plugin and the program:
-
-   ```
-   claude plugin marketplace remove axon
-   rm "$(command -v axon)"
-   rm -r ~/.local/share/axon
-   ```
-
-3. In `~/.claude/settings.json`, delete the rules that mention `axon` from `permissions`.
-4. If you chose to start Axon at boot on Linux and nothing else needs it, run `loginctl disable-linger`.
-5. Delete `~/.axon` if you don't want your project setups any more. Your code folders aren't in there. Claude Code still trusts the folders you said yes to. To undo that, close Claude Code and delete the entries for `~/.axon/...` under `projects` in `~/.claude.json`.
+Two things stay behind. If Axon started at boot on Linux and nothing else needs that, run `loginctl disable-linger`. And Claude Code still trusts the folders you said yes to. To undo that, close Claude Code and delete the entries for `~/.axon/...` under `projects` in `~/.claude.json`.
 
 ## Working on Axon
 

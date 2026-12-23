@@ -164,7 +164,7 @@ fn versions_agree_and_help_works() {
     let plugin = include_str!("../.claude-plugin/plugin.json");
     let version = env!("CARGO_PKG_VERSION");
     assert!(plugin.contains(&format!(r#""version": "{version}""#)));
-    for (arg, expected) in [("--version", version), ("--help", "usage: axon")] {
+    for (arg, expected) in [("--version", version), ("--help", "axon <command> --help")] {
         let output = Command::new(AXON).arg(arg).output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(output.status.success() && text.contains(expected), "{text}");

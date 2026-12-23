@@ -3,15 +3,22 @@
 
 use crate::paths::Paths;
 use crate::project;
-use crate::prompt;
+use crate::prompt::{self, NobodyThere};
 use std::fs;
 
-pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
-    remove(paths, name, prompt::confirm)
+pub fn run(paths: &Paths, name: &str, is_sure: bool) -> Result<(), String> {
+    remove(paths, name, |question| match is_sure {
+        true => Ok(true),
+        false => prompt::confirm(question, false),
+    })
 }
 
 /// Deletes the project only if `confirm` says yes.
-fn remove(paths: &Paths, name: &str, confirm: impl FnOnce(&str) -> bool) -> Result<(), String> {
+fn remove(
+    paths: &Paths,
+    name: &str,
+    confirm: impl FnOnce(&str) -> Result<bool, NobodyThere>,
+) -> Result<(), String> {
     let dir = project::find_dir(paths, name)?;
     let problem = |e: std::io::Error| format!("{}: {e}", dir.display());
 
@@ -32,9 +39,17 @@ fn remove(paths: &Paths, name: &str, confirm: impl FnOnce(&str) -> bool) -> Resu
     }
     println!("Your code folders are not touched. To only stop its session, use `axon off {name}`.");
 
-    if !confirm("Remove it for good?") {
-        println!("Left it alone.");
-        return Ok(());
+    match confirm("Remove it for good?") {
+        Ok(true) => {}
+        Ok(false) => {
+            println!("Left it alone.");
+            return Ok(());
+        }
+        Err(NobodyThere) => {
+            return Err(format!(
+                "nobody can answer that here, so nothing was removed. If you're sure: axon remove {name} --yes"
+            ));
+        }
     }
     // This removes a link without following it.
     fs::remove_dir_all(&dir).map_err(problem)?;
@@ -60,16 +75,17 @@ mod tests {
         let linked = paths.axon_dir.join("linked");
         std::os::unix::fs::symlink(home.join("elsewhere"), &linked).unwrap();
 
-        remove(&paths, "one", |_| false).unwrap();
+        remove(&paths, "one", |_| Ok(false)).unwrap();
+        assert!(remove(&paths, "one", |_| Err(NobodyThere)).is_err());
         assert!(one.join("file").exists());
 
-        remove(&paths, "one", |_| true).unwrap();
+        remove(&paths, "one", |_| Ok(true)).unwrap();
         assert!(!one.exists());
 
-        remove(&paths, "linked", |_| true).unwrap();
+        remove(&paths, "linked", |_| Ok(true)).unwrap();
         assert!(!linked.is_symlink());
 
-        assert!(remove(&paths, "..", |_| true).is_err());
+        assert!(remove(&paths, "..", |_| Ok(true)).is_err());
         for file in [&two.join("file"), &code, &elsewhere] {
             assert!(file.exists(), "deleted {}", file.display());
         }

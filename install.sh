@@ -63,16 +63,49 @@ curl -fsSL "$from/axon-$target" -o "$new" || fail "can't download axon-$target"
 [ "$(checksum "$new")" = "$want" ] || fail "the download is damaged, so nothing changed. Try again"
 chmod 755 "$new"
 version="$("$new" --version)" || fail "the download doesn't run on this computer, so nothing changed"
+old="$("$dir/axon" --version 2> /dev/null || true)"
 mv "$new" "$dir/axon"
-echo "✔ $version is in $dir"
+if [ -n "$old" ] && [ "$old" != "$version" ]; then
+  echo "✔ updated $old to ${version#axon }"
+  echo "  What's new: $releases/tag/v${version#axon }"
+else
+  echo "✔ $version is in $dir"
+fi
 
 # `axon update` does the rest by itself.
 [ -z "${AXON_UPDATE:-}" ] || exit 0
+
+# This script came in through a pipe, so ask questions on the terminal itself.
+ask() { # question; Enter means yes
+  printf '%s [Y/n] ' "$1" > /dev/tty
+  read -r answer < /dev/tty || answer=n
+  case "$answer" in "" | [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+person=""
+if [ -t 1 ] && (: < /dev/tty) 2> /dev/null; then person=yes; fi
+
 case ":$PATH:" in
-  *":$dir:"*) echo "Now run: axon install" ;;
+  *":$dir:"*) ;;
   *)
-    echo "Your shell doesn't look in that folder yet. Add this to its profile, then open a new terminal:"
-    echo "  export PATH=\"$dir:\$PATH\""
-    echo "After that, run: axon install"
+    export PATH="$dir:$PATH"
+    line="export PATH=\"$dir:\$PATH\""
+    case "$(basename "${SHELL:-}")" in
+      zsh) profile="${ZDOTDIR:-$HOME}/.zshrc" ;;
+      bash) if [ "$(uname -s)" = Darwin ]; then profile="$HOME/.bash_profile"; else profile="$HOME/.bashrc"; fi ;;
+      *) profile="" ;;
+    esac
+    if [ -n "$person" ] && [ -n "$profile" ] && ask "Your shell can't find programs in $dir yet. Fix that in $profile?"; then
+      printf '\n# Added by Axon\n%s\n' "$line" >> "$profile"
+      echo "✔ done. It works in every new terminal"
+    else
+      echo "Your shell doesn't look in that folder yet. Add this to its profile, then open a new terminal:"
+      echo "  $line"
+    fi
     ;;
 esac
+
+if [ -n "$person" ]; then
+  echo
+  exec "$dir/axon" install < /dev/tty
+fi
+echo "Next, run: axon install"

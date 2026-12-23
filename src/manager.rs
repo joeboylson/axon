@@ -2,34 +2,36 @@
 //! It has its own folder but no code folders, so it isn't a normal project.
 
 use crate::json_file;
-use crate::new::offer_trust;
+use crate::new::{offer_trust, show_result};
 use crate::paths::Paths;
-use crate::project::{GlobalSettings, WORKSPACE_FILE};
-use crate::service;
-use crate::supervisor;
+use crate::project::{GlobalSettings, MANAGER, WORKSPACE_FILE};
 use crate::trust;
 use serde_json::{Value, json};
 use std::fs;
 
-fn instructions() -> String {
-    include_str!("../templates/manager-CLAUDE.md")
-        .replace("{restart}", service::RESTART)
-        .replace("{log}", service::LOG)
-}
+const INSTRUCTIONS: &str = include_str!("../templates/manager-CLAUDE.md");
+
+/// What the manager can do without asking each time. It's all easy to undo, or
+/// changes nothing.
+const ALLOWED: [&str; 7] = [
+    "Bash(axon)",
+    "Bash(axon list *)",
+    "Bash(axon logs *)",
+    "Bash(axon open *)",
+    "Bash(axon doctor)",
+    "Bash(axon on *)",
+    "Bash(axon off *)",
+];
 
 pub fn on(paths: &Paths) -> Result<(), String> {
     write_folder(paths)?;
-    offer_trust(&paths.claude_json(), &paths.manager_dir())?;
+    offer_trust(paths, MANAGER, &paths.manager_dir())?;
     set_enabled(paths, true)?;
     if !trust::is_trusted(&paths.claude_json(), &paths.manager_dir())? {
-        println!("The manager is on, but can't start until Claude Code trusts its folder.");
-    } else if supervisor::lock(paths).is_ok() {
-        println!("✔ the manager is on, and starts when Axon does. Axon isn't running now.");
-        println!("  Run `axon`, or `axon install` to run it in the background.");
-    } else {
-        println!("✔ the manager is on. Look for the session named \"manager\" in Claude");
+        println!("The manager can't start until you say yes to that. Run this again to be asked.");
+        return Ok(());
     }
-    Ok(())
+    show_result(paths, MANAGER, &paths.manager_dir())
 }
 
 pub fn off(paths: &Paths) -> Result<(), String> {
@@ -53,7 +55,7 @@ pub fn current_instructions(paths: &Paths) -> String {
     format!(
         "Axon may have been updated since this conversation began. These are your current instructions, and they replace any earlier ones. You can read them again at any time in {}.\n\n{}",
         paths.manager_dir().join("CLAUDE.md").display(),
-        instructions()
+        INSTRUCTIONS
     )
 }
 
@@ -67,21 +69,13 @@ fn write_folder(paths: &Paths) -> Result<(), String> {
     }
     let file = dir.join("CLAUDE.md");
     fs::create_dir_all(&dir)
-        .and_then(|_| fs::write(&file, instructions()))
+        .and_then(|_| fs::write(&file, INSTRUCTIONS))
         .map_err(|e| format!("can't write {}: {e}", file.display()))?;
 
     // These are easy to undo, so the manager doesn't need to ask each time.
     let settings = dir.join(".claude/settings.json");
     json_file::edit(&settings, |root| {
-        json_file::object(root, "permissions", &settings)?.insert(
-            "allow".into(),
-            json!([
-                "Bash(axon list)",
-                "Bash(axon journal)",
-                "Bash(axon on *)",
-                "Bash(axon off *)"
-            ]),
-        );
+        json_file::object(root, "permissions", &settings)?.insert("allow".into(), json!(ALLOWED));
         Ok(())
     })?;
     Ok(())

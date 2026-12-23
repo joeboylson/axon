@@ -1,5 +1,6 @@
 //! Reads the projects in `~/.axon`, and their settings.
 
+use crate::cli;
 use crate::json_file;
 use crate::nightly;
 use crate::paths::Paths;
@@ -117,11 +118,34 @@ pub fn find_dir(paths: &Paths, name: &str) -> Result<PathBuf, String> {
     let is_plain = Path::new(name).file_name() == Some(name.as_ref());
     let dir = paths.axon_dir.join(name);
     if is_plain && dir.is_dir() {
-        Ok(dir)
-    } else {
-        Err(format!(
-            "there's no project called \"{name}\". See them all with `axon list`"
-        ))
+        return Ok(dir);
+    }
+    let known = names(paths);
+    let hint = match cli::closest(name, known.iter().map(String::as_str)) {
+        Some(guess) => format!("Did you mean \"{guess}\"?"),
+        None => known_names(paths),
+    };
+    Err(format!("there's no project called \"{name}\". {hint}"))
+}
+
+/// Every project's name, broken ones included, but not the manager.
+pub fn names(paths: &Paths) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(&paths.axon_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir() && !is_manager(&entry.path()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A sentence that lists them, for error messages.
+pub fn known_names(paths: &Paths) -> String {
+    match names(paths) {
+        names if names.is_empty() => "There are none yet. To add one: axon new".into(),
+        names => format!("You have: {}", names.join(", ")),
     }
 }
 

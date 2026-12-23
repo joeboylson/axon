@@ -26,32 +26,51 @@ expect() {
 echo "== install, with the background service"
 printf 'y\nn\n' | axon install
 echo y | axon new site "$HOME/code"
-expect "site)  [running]"
+expect "site  running"
 /bin/ps -axww -o args= | grep -F -- "--name [axon:$(hostname -s)] site" | grep -v grep
 
 echo "== off and on"
-axon off site < /dev/null
-expect "site)  [off]"
+axon off site --no-handoff
+expect "site  off"
 axon on site
-expect "site)  [running]"
+expect "site  running"
 
 echo "== installing again restarts it"
 before=$(pgrep -x axon)
 axon install < /dev/null
-expect "site)  [running]"
+expect "site  running"
 test "$before" != "$(pgrep -x axon)"
 
 echo "== and so does an install with other settings"
 PATH="$PATH:/opt/other" axon install < /dev/null
-expect "site)  [running]"
+expect "site  running"
 grep -q /opt/other "$HOME/Library/LaunchAgents/dev.axon.agent.plist"
 
 echo "== an install inside a session only restarts it"
 before=$(pgrep -x axon)
 AXON_PROJECT=site PATH="$PATH:/opt/third" axon install < /dev/null
-expect "site)  [running]"
+expect "site  running"
 test "$before" != "$(pgrep -x axon)"
 if grep -q /opt/third "$HOME/Library/LaunchAgents/dev.axon.agent.plist"; then
   echo "it changed the settings"; exit 1
 fi
+echo "== stop, start and logs"
+axon stop
+if pgrep -x axon; then echo "it's still running"; exit 1; fi
+axon start
+expect "site  running"
+axon logs | tail -3
+axon restart
+expect "site  running"
+
+echo "== a service file from before 0.16, which runs plain axon"
+sed -i '' 's#<string>run</string>##' "$HOME/Library/LaunchAgents/dev.axon.agent.plist"
+axon stop
+axon start
+expect "site  running"
+
+echo "== uninstall"
+axon uninstall --yes
+if pgrep -x axon || [ -e "$HOME/Library/LaunchAgents/dev.axon.agent.plist" ]; then echo "something is left"; exit 1; fi
+test -d "$HOME/.axon/site"
 echo "all good"

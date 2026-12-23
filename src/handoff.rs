@@ -9,6 +9,8 @@
 
 use crate::hook::{self, Request};
 use crate::json_file;
+use crate::link;
+use crate::list;
 use crate::paths::Paths;
 use crate::process;
 use crate::project::{PROJECT_VARIABLE, find_dir};
@@ -16,8 +18,9 @@ use crate::records;
 use crate::supervisor;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 /// How long sessions get to write their notes.
@@ -35,9 +38,37 @@ pub fn pickup_file(dir: &Path) -> PathBuf {
 pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
     request(paths, name)?;
     println!("✔ asked {name} for a handoff note");
+    if std::io::stdout().is_terminal() {
+        println!("  Press Ctrl+C to stop watching. The handoff carries on.");
+        return watch(name, &find_dir(paths, name)?);
+    }
     println!("  Then its conversation closes and a new one starts. That takes 4 to 9 minutes.");
     println!("  If a session is too busy to write one within 5 minutes, nothing is closed.");
     println!("  `axon list` shows when it's running again.");
+    Ok(())
+}
+
+/// Shows how far it is, until the new conversation is there.
+fn watch(name: &str, dir: &Path) -> Result<(), String> {
+    let wait_until = |is_done: &dyn Fn() -> bool| {
+        while !is_done() {
+            sleep(Duration::from_secs(1));
+        }
+    };
+    let request = hook::request_file(dir, Request::Handoff);
+    wait_until(&|| !request.exists());
+    if !pickup_file(dir).exists() {
+        return Err(format!(
+            "{name} was too busy to write a note, so nothing was closed. Try again later"
+        ));
+    }
+    println!("✔ the note is saved, and the old conversation is closed");
+    println!("  A new one starts in about 3 minutes");
+    wait_until(&|| !pickup_file(dir).exists());
+    println!("✔ {name} is back, and tells you where you were");
+    if let Some(link) = link::current(dir) {
+        println!("  {link}");
+    }
     Ok(())
 }
 
@@ -45,19 +76,17 @@ pub fn run(paths: &Paths, name: &str) -> Result<(), String> {
 pub fn request(paths: &Paths, name: &str) -> Result<(), String> {
     let dir = find_dir(paths, name)?;
     if supervisor::lock(paths).is_ok() {
-        return Err("Axon isn't running, so it can't do a handoff".into());
+        return Err("Axon isn't running, so it can't do a handoff. To start it: axon start".into());
     }
     if !process::is_served(&dir) {
-        return Err(format!(
-            "{name} isn't running, so there's nothing to hand off"
-        ));
+        return Err(list::why_not_running(paths, name)?);
     }
     if is_under_way(&dir) {
         return Err(format!("{name} is already doing a handoff"));
     }
     if !hook::has_listener(&dir) {
         return Err(format!(
-            "no session in {name} can get the request. Is the axon plugin on? If you just updated Axon, restart the session first"
+            "no session in {name} can hear that right now. Send it a message, or run: axon restart {name}"
         ));
     }
     hook::ask(&dir, Request::Handoff)
@@ -190,7 +219,7 @@ pub fn time_until_fresh_start(dir: &Path) -> Duration {
 pub fn switch(paths: &Paths, dir: &Path, notes: &[PathBuf]) -> Result<(), String> {
     // Whatever happens, don't try the same request again.
     cancel(dir);
-    let old = served_sessions(&fs::read_to_string(records::log(dir)).unwrap_or_default());
+    let old = link::all_ids(dir);
     let pickup = json!({ "notes": notes, "oldSessions": old });
     // Forget the conversation last. If anything fails, it comes back.
     json_file::replace(&pickup_file(dir), &pickup)?;
@@ -217,25 +246,6 @@ fn forget_conversation(paths: &Paths, dir: &Path) -> Result<(), String> {
     fs::rename(&record, &backup).map_err(|e| format!("can't move {}: {e}", record.display()))
 }
 
-/// The IDs of the sessions in Claude's output since it last started.
-fn served_sessions(log: &str) -> Vec<String> {
-    let latest = log.rfind("] Serving ").map_or("", |start| &log[start..]);
-    let mut sessions = Vec::new();
-    for line in latest.lines().filter(|line| line.contains("] Connected ")) {
-        let id = line
-            .split("/code/")
-            .nth(1)
-            .and_then(|rest| rest.split('?').next());
-        if let Some(id) = id.filter(|id| is_session_id(id)) {
-            // A session that reconnected is in there more than once.
-            if !sessions.iter().any(|known| known == id) {
-                sessions.push(id.to_string());
-            }
-        }
-    }
-    sessions
-}
-
 fn strings<'a>(pickup: &'a Value, key: &str) -> Vec<&'a str> {
     let values = pickup[key].as_array().into_iter().flatten();
     values.filter_map(Value::as_str).collect()
@@ -256,17 +266,13 @@ pub fn pickup_text(pickup: &Value) -> String {
 /// the user and would hold up the summary.
 pub fn archive_text(pickup: &Value) -> Option<String> {
     let mut old = strings(pickup, "oldSessions");
-    old.retain(|id| is_session_id(id));
+    old.retain(|id| link::is_session_id(id));
     (!old.is_empty()).then(|| {
         format!(
             "Now tidy up the user's session list. Archive the old session that you took over from, with the `archive_session` tool of `claude-code-remote`. The user gets a request to approve it. If they say no, or you don't have that tool, leave it. Don't write a message about this. To archive: {}",
             old.join(", ")
         )
     })
-}
-
-fn is_session_id(text: &str) -> bool {
-    text.starts_with("session_") && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
