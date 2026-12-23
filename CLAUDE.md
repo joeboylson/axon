@@ -8,7 +8,7 @@ A small Rust program that keeps one `claude remote-control` session running for 
 - **Projects live in `~/.axon/<name>/`.** Only look there. Don't search the disk for workspace files.
 - **The folder name is the project name.** The session is named `[axon:<machine>] <project>`.
 - **Every project has an `axon.code-workspace` file**, always with that name.
-- **Workspace files can contain comments**, so read them with the `json5` crate, not `serde_json`.
+- **Workspace files can contain comments**, so read them with the `json5` crate, not `serde_json`. The exception is `axon add-folder`, which uses `serde_json` to refuse a file with comments, since saving would lose them.
 - **Every path in a workspace file is a full path.**
 - **The `axon config` folder comes first.** Each workspace lists its own `~/.axon/<name>` folder first, labeled `"name": "axon config"`.
 - **The session starts in `~/.axon/<name>`**, not in a code folder. Every workspace folder outside `~/.axon` is a code folder, and there can be more than one.
@@ -34,11 +34,11 @@ A small Rust program that keeps one `claude remote-control` session running for 
 
 ## Plugin
 
-This repo is also a Claude Code plugin. Its skills live in `skills/<name>/SKILL.md`.
+This repo is also a Claude Code plugin. Its skills live in `skills/<name>/SKILL.md`, and its hooks in `hooks/hooks.json`.
 
 - If you change the project layout, update `src/new.rs`, `templates/project-CLAUDE.md` and `README.md` to match.
 - Run `claude plugin validate .` after any plugin change.
-- Bump the version whenever a skill changes, so installed copies update. Keep `version` the same in `Cargo.toml` and `.claude-plugin/plugin.json`.
+- Bump the version whenever a skill or `hooks/hooks.json` changes, so installed copies update. Keep `version` the same in `Cargo.toml` and `.claude-plugin/plugin.json`.
 
 ## Checks
 

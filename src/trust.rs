@@ -1,7 +1,7 @@
 //! Claude Code won't start a session in a folder until someone accepts its
 //! trust prompt, and it saves that answer per folder in `~/.claude.json`.
-//! Axon sessions have no screen to show the prompt on, so `axon new` can mark
-//! the new project trusted itself, after asking.
+//! Axon sessions have no screen to show the prompt on, so `axon new` and
+//! `axon manager on` can mark the folder trusted themselves, after asking.
 
 use crate::json_file;
 use serde_json::Value;

@@ -28,8 +28,8 @@ pub fn state(project: &Path) -> PathBuf {
 }
 
 /// Moves files from where versions before 0.12 kept them, and never replaces a
-/// file that's already there. Everything that writes records calls this first,
-/// since sessions stay open for a moment after an update. Programs that have a
+/// file that's already there. The journal and the hooks call this
+/// first too, since sessions stay open for a moment after an update. Programs that have a
 /// file open keep using it after it moves.
 /// shortcut: delete this once nobody updates from before 0.12.
 pub fn move_old(project: &Path) -> Result<(), String> {
